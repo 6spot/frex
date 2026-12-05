@@ -54,10 +54,10 @@ fi
 if [ "${FREX_NO_PYGMENTS:-}" = 1 ]; then
     say "skipping Pygments (no syntax highlighting)"
 elif [ -x "$ROOT/.venv/bin/python" ] && "$ROOT/.venv/bin/python" -c 'import pygments' 2>/dev/null; then
-    "$ROOT/.venv/bin/python" -m pip install --quiet --upgrade pygments 2>/dev/null || true
+    "$ROOT/.venv/bin/python" -m pip install --quiet --disable-pip-version-check --upgrade pygments 2>/dev/null || true
 else
     say "installing Pygments into $ROOT/.venv"
-    if ! { python3 -m venv "$ROOT/.venv" && "$ROOT/.venv/bin/python" -m pip install --quiet pygments; }; then
+    if ! { python3 -m venv "$ROOT/.venv" && "$ROOT/.venv/bin/python" -m pip install --quiet --disable-pip-version-check pygments; }; then
         say "warning: couldn't install Pygments; frex works without it, minus highlighting"
     fi
 fi
