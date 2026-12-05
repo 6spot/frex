@@ -63,6 +63,10 @@ Set any key to `false` to leave it unbound. The actions are also in the command 
 
 The git `XY` code is shown at the right edge too, so you don't depend on colour alone.
 
+The tree works beside any terminal program, not just a shell. Here it sits next to a coding agent's session, so you can watch which files it touches:
+
+![The frex tree beside a Claude Code session in the same Rex tab](docs/screenshot-agent.png)
+
 | Key | Action |
 | --- | --- |
 | `j`/`k`, arrows, mouse | move, click again to open |
