@@ -1906,6 +1906,9 @@ class App:
             else:
                 self.docs.append(Doc(msg))
                 self.cur = len(self.docs) - 1
+            line = msg.get("line")
+            if line:  # Go to File with name:42
+                self.go_to_line(self.doc(), int(line))
             self.dirty = True
             debug(f"message {msg.get('op')} focus={msg.get('focus')}")
             if msg.get("focus") or msg.get("op") == "edit":
@@ -1914,6 +1917,16 @@ class App:
                 self.start_edit(self.doc())
 
     # -- actions -------------------------------------------------------------
+
+    def go_to_line(self, d, line):
+        if d.type == "markdown" and not d.raw and not d.ed:
+            d.raw = True  # rendered Markdown has no line numbers
+        d.show_diff = False
+        d.wrap = False
+        if d.ed:
+            d.ed.move_to(line - 1, 0)
+            d.ed.home()
+        d.top = max(0, line - 1 - self.body_rows() // 3)
 
     def close(self, i=None, force=False):
         i = self.cur if i is None else i

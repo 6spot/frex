@@ -8,6 +8,7 @@
 --
 -- Options (all optional):
 --   key           "cmd+shift+e"     open / focus / close the tree
+--   find_key      "cmd+shift+o"     Go to File: fuzzy-find a file by path
 --   width         0.25              share of the tab the tree opens at
 --   step          0.05              how much the resize keys change it
 --   min_width     0.10, max_width 0.60
@@ -139,19 +140,53 @@ function M.setup(opts)
   assert(script, "frex.setup: can't find tree.py; pass script = \"/path/to/frex/tree.py\"")
   local python = opts.python or "python3"
 
+  -- A new tree on the left of the tab. With only frex panes left in the tab,
+  -- it goes next to the viewer and follows nothing. `extra` adds arguments.
+  local function open_tree(focused, extra)
+    local win = focused.window_id
+    local anchor = terminal_in(win, focused.block_id)
+    local cwd = cwd_of(anchor or focused.block_id)
+    local command = { python, script }
+    for _, a in ipairs(extra or {}) do command[#command + 1] = a end
+    if anchor then
+      command[#command + 1] = "--follow"
+      command[#command + 1] = anchor
+    end
+    command[#command + 1] = cwd
+    local res, err = rex.session.new_split{
+      anchor_id = layout_root(win, focused.block_id),
+      direction = "horizontal",
+      side = "before",
+      ratio = opts.width or opts.ratio or 0.25,
+      focus = true,
+      layout = {
+        block = {
+          flavor = TERMINAL .. ".shell",
+          label = LABEL,
+          options = { command = command, cwd = cwd },
+        },
+      },
+    }
+    if err then error(err, 0) end
+    return res
+  end
+
+  local function focused_block(ctx)
+    local focused = ctx.block_id and block_info(ctx.block_id)
+    if not focused then error("no focused block", 0) end
+    return focused
+  end
+
   rex.action{
     name = "frex_tree",
     title = "Toggle File Tree",
     description = "Show the project tree with git status colours beside this terminal",
     keywords = "files project explorer git tree",
     run = function(ctx)
-      local focused = ctx.block_id and block_info(ctx.block_id)
-      if not focused then error("no focused block", 0) end
-      local win = focused.window_id
-
+      local focused = focused_block(ctx)
       -- Like IntelliJ's Cmd+1: focus the tree if it's open elsewhere,
       -- close it if it's focused, open it if there's none.
-      local existing = tree_in(win)
+      local existing = tree_in(focused.window_id)
       if existing and existing ~= focused.block_id then
         rex.session.focus_block{ block_id = existing }
         return { focused = existing }
@@ -159,32 +194,30 @@ function M.setup(opts)
         rex.call("block.close", { session_id = ctx.session_id, block_id = existing })
         return { closed = existing }
       end
+      return open_tree(focused)
+    end,
+  }
 
-      -- With only frex panes left in the tab, the tree goes next to the viewer
-      -- and follows nothing.
-      local anchor = terminal_in(win, focused.block_id)
-      local cwd = cwd_of(anchor or focused.block_id)
-      local command = { python, script, cwd }
-      if anchor then command = { python, script, "--follow", anchor, cwd } end
-      local res, err = rex.session.new_split{
-        anchor_id = layout_root(win, focused.block_id),
-        direction = "horizontal",
-        side = "before",
-        ratio = opts.width or opts.ratio or 0.25,
-        focus = true,
-        layout = {
-          block = {
-            flavor = TERMINAL .. ".shell",
-            label = LABEL,
-            options = {
-              command = command,
-              cwd = cwd,
-            },
-          },
-        },
-      }
-      if err then error(err, 0) end
-      return res
+  rex.action{
+    name = "frex_find",
+    title = "Go to File",
+    description = "Find a file in the project by a fuzzy path and open it",
+    keywords = "files find fuzzy open goto jump path search",
+    run = function(ctx)
+      local focused = focused_block(ctx)
+      local tree = tree_in(focused.window_id)
+      if not tree then return open_tree(focused, { "--find" }) end
+      -- The tree opens its finder on Ctrl+P.
+      rex.session.focus_block{ block_id = tree }
+      rex.call("block.event", {
+        session_id = ctx.session_id,
+        block_id = tree,
+        event = { type = "key", payload = {
+          key = "key_p", mods = "ctrl", consumed_mods = "", text = "",
+          unshifted_codepoint = 112, composing = false, action = "press",
+        } },
+      })
+      return { find = tree }
     end,
   }
 
@@ -232,6 +265,9 @@ function M.setup(opts)
 
   if opts.key ~= false then
     rex.bind(opts.key or "cmd+shift+e", "frex_tree")
+  end
+  if opts.find_key ~= false then
+    rex.bind(opts.find_key or "cmd+shift+o", "frex_find")
   end
   if opts.wider_key ~= false then
     rex.bind(opts.wider_key or "ctrl+cmd+right", "frex_tree_wider")

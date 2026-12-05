@@ -41,6 +41,7 @@ Options go in the `setup` call in `init.lua`. All of them are optional:
 ```lua
 require("frex").setup{
   key = "cmd+shift+e",            -- open / focus / close the tree
+  find_key = "cmd+shift+o",       -- Go to File, from any pane in the tab
   width = 0.25,                   -- share of the tab the tree opens at
   narrower_key = "ctrl+cmd+left", -- resize the tree, `step` (0.05) per press,
   wider_key = "ctrl+cmd+right",   --   between min_width (0.10) and max_width (0.60)
@@ -48,7 +49,7 @@ require("frex").setup{
 }
 ```
 
-Set any key to `false` to leave it unbound. The actions are also in the command palette ("Toggle File Tree", "File Tree: Wider", "File Tree: Narrower"), and you can run them with `rex do frex_tree`, `frex_tree_wider` and `frex_tree_narrower`.
+Set any key to `false` to leave it unbound. The actions are also in the command palette ("Toggle File Tree", "Go to File", "File Tree: Wider", "File Tree: Narrower"), and you can run them with `rex do frex_tree`, `frex_find`, `frex_tree_wider` and `frex_tree_narrower`.
 
 ## The tree
 
@@ -69,6 +70,7 @@ The git `XY` code is shown at the right edge too, so you don't depend on colour 
 | --- | --- |
 | `j`/`k`, arrows, mouse | move, click again to open |
 | `l`/`h` | expand / collapse (or go to parent) |
+| `/` | Go to File (below) |
 | `Enter` | open the file in the viewer and focus it |
 | `o` / `Space` | open the file in the viewer, stay in the tree |
 | `d` | diff against HEAD in the viewer |
@@ -79,6 +81,22 @@ The git `XY` code is shown at the right edge too, so you don't depend on colour 
 | `f` | follow the terminal's directory on/off |
 | `u` / `C` | move the root up / root at the selection |
 | `r`, `?`, `q` | refresh, help, quit |
+
+## Go to File
+
+**Cmd+Shift+O** from any pane in the tab, or `/` in the tree, opens a fuzzy finder over every file in the project, like IntelliJ's Go to File. It searches git's view of the project, tracked and untracked files but not ignored ones. Outside git it walks the directory and skips `node_modules`, `target`, `build` and the like. If the tab has no tree yet, one opens, already in the finder.
+
+Type any letters of the path, in order. `day` finds `Day.java`, `kdomday` finds `kernel/…/domain/Day.java`, and `02/rules` finds `spec/02-verification/rules.md`. Matches in the file name, at word starts and in runs rank first, and shorter paths win ties. Before you type anything, changed files are listed first. Results show the file name in its git colour, then its folder, with the matched letters underlined.
+
+| Key | Action |
+| --- | --- |
+| `↑`/`↓`, `⌃P`/`⌃N`, wheel | move |
+| `Enter`, click | open in the viewer and show it in the tree |
+| `Tab` | only show it in the tree |
+| `⌃U`, `⌃W` | clear the query, delete a word |
+| `Esc` | cancel |
+
+Add `:42` to open at line 42: `Day.java:42`.
 
 ## The viewer
 

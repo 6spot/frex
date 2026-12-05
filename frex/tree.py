@@ -13,9 +13,11 @@ on the git repository it moves into.
 import argparse
 import curses
 import hashlib
+import heapq
 import json
 import os
 import queue
+import re
 import shutil
 import socket
 import subprocess
@@ -218,6 +220,88 @@ class Tree:
         parts = rel.split("/") if rel else []
         for i in range(1, len(parts) + 1):
             self.expanded.add("/".join(parts[:i]))
+
+
+# ---------------------------------------------------------------- go to file
+
+FIND_SKIP = {".git", "node_modules", ".venv", "venv", "__pycache__", ".idea", ".gradle", ".next",
+             "target", "build", "dist"}
+FIND_LIMIT = 200000   # files indexed outside git
+FIND_SHOWN = 300      # results kept per query
+BOUNDARY = "/_-. "
+
+
+def list_files(root):
+    """Every file under `root`, relative to it: git's view (tracked and untracked,
+    not ignored) in a repository, otherwise a walk that skips the usual heavy dirs."""
+    try:
+        r = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                           cwd=root, capture_output=True, timeout=30)
+        if r.returncode == 0:
+            return sorted({p for p in r.stdout.decode("utf-8", "replace").split("\0") if p})
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    out = []
+    for d, dirs, files in os.walk(root):
+        dirs[:] = sorted(x for x in dirs if x not in FIND_SKIP and x not in HIDDEN)
+        rel = os.path.relpath(d, root)
+        rel = "" if rel == "." else rel.replace(os.sep, "/") + "/"
+        out += [rel + f for f in files if f not in HIDDEN]
+        if len(out) > FIND_LIMIT:
+            break
+    return sorted(out)
+
+
+def fuzzy(query, path, lp=None):
+    """Match lowercase `query` against `path` like IntelliJ's Go to File.
+
+    Returns (score, positions of the matched characters) or None. Letters may
+    skip ahead ("kdomday" finds kernel/.../domain/Day.java); matches in the file
+    name, at word starts and in runs score higher, and shorter paths win ties.
+    """
+    lp = lp or path.lower()
+    name_at = lp.rfind("/") + 1
+    name = lp[name_at:]
+    k = name.find(query)
+    if k >= 0:  # all in the file name, in one piece
+        pos = list(range(name_at + k, name_at + k + len(query)))
+    else:
+        k = lp.find(query)
+        if k >= 0:
+            pos = list(range(k, k + len(query)))
+        else:  # scattered: match from the end, so letters land in the file name
+            pos, j = [], len(lp)
+            for ch in reversed(query):
+                j = lp.rfind(ch, 0, j)
+                if j < 0:
+                    return None
+                pos.append(j)
+            pos.reverse()
+    score, prev = 0.0, -2
+    for p in pos:
+        s = 1
+        if p == prev + 1:
+            s += 5
+        if p == 0 or lp[p - 1] in BOUNDARY or path[p].isupper() and path[p - 1].islower():
+            s += 4
+        if p >= name_at:
+            s += 2
+        score += s
+        prev = p
+    if name.startswith(query):
+        score += 25
+    elif k >= 0 and pos[0] >= name_at:
+        score += 12
+    return score - len(path) * 0.05 - path.count("/") * 0.5, pos
+
+
+def parse_query(text):
+    """'Foo.java:42' -> ('foo.java', 42)."""
+    text = text.strip()
+    m = re.match(r"^(.*?):(\d+)$", text)
+    if m:
+        return m.group(1).lower(), int(m.group(2))
+    return text.lower(), None
 
 
 # ---------------------------------------------------------------- rex glue
@@ -440,6 +524,7 @@ LEGEND = [
 ]
 HELP = [
     "j/k ↑/↓   move           g/G   top/bottom",
+    "/         go to file (fuzzy, by path; name:42 for a line)",
     "l/→  h/←  open/close dir  click select, click again open",
     "enter     open file in the viewer pane",
     "o/space   open in the viewer, stay in the tree",
@@ -470,6 +555,9 @@ class App:
         self.msg = ""
         self.msg_at = 0
         self.last_click = (None, 0)
+        self.finder = None     # the Go to File prompt while it's open
+        self.files = (None, 0.0, [])  # (root, when, relative paths) for it
+        self.files_q = queue.Queue()
         self.follow = follow
         self.following = bool(follow)
         self.cwds = queue.Queue()
@@ -581,7 +669,7 @@ class App:
             self.tree.expanded.discard(row.rel)
         self.rebuild(keep=row.rel)
 
-    def send_to_viewer(self, row, op="open", mode="view", focus=True):
+    def send_to_viewer(self, row, op="open", mode="view", focus=True, line=None):
         if row.is_dir:
             return
         kind, _ = self.tree.status.of(row.rel, False)
@@ -592,7 +680,8 @@ class App:
             return self.say("no changes")
         diff = [a for a in diff_argv(self.tree, row) if a != "--color=always"] if changed else None
         err = self.viewer.send({"op": op, "path": row.path, "cwd": self.tree.root, "mode": mode,
-                                "kind": KIND_NAMES.get(kind), "diff": diff, "focus": focus})
+                                "kind": KIND_NAMES.get(kind), "diff": diff, "focus": focus,
+                                "line": line})
         if err:
             self.say(err)
 
@@ -652,6 +741,16 @@ class App:
             self.restart()
         while True:
             try:
+                root, files = self.files_q.get_nowait()
+            except queue.Empty:
+                break
+            self.files = (root, time.time(), files)
+            if self.finder is not None and root == self.tree.root:
+                self.finder["files"] = files
+                self.finder["low"] = [f.lower() for f in files]
+                self.update_finder()
+        while True:
+            try:
                 root, status = self.status_q.get_nowait()
             except queue.Empty:
                 break
@@ -659,6 +758,8 @@ class App:
                 self.tree.status = status
                 self.tree.cache.clear()
                 self.rebuild()
+                if self.finder is not None and not self.finder["query"]:
+                    self.update_finder()  # changed files first, now that we know them
         if time.time() > self.next_listing:  # pick up new and removed files
             self.next_listing = time.time() + STATUS_INTERVAL
             self.tree.cache.clear()
@@ -675,9 +776,13 @@ class App:
                 self.reroot(cwd, reveal=os.path.realpath(cwd))
 
     def handle(self, key):
+        if self.finder is not None:
+            return self.handle_finder(key)
         row = self.current()
         n = len(self.rows)
-        if key == ord("q"):
+        if key in (ord("/"), 16):  # / or Ctrl+P (what Cmd+Shift+O sends)
+            self.open_finder()
+        elif key == ord("q"):
             return False
         elif key in (ord("j"), curses.KEY_DOWN):
             self.sel = min(n - 1, self.sel + 1)
@@ -755,6 +860,107 @@ class App:
         if (cur.rel if cur else None) != (row.rel if row else None):
             self.preview_scroll = 0
 
+    # -- go to file ------------------------------------------------------------
+
+    def open_finder(self):
+        root = self.tree.root
+        self.finder = {"query": "", "sel": 0, "top": 0, "results": [], "files": None, "low": None}
+        cached_root, when, files = self.files
+        if cached_root == root:
+            self.finder["files"], self.finder["low"] = files, [f.lower() for f in files]
+            self.update_finder()
+        if cached_root != root or time.time() - when > 5:  # (re)index in the background
+            threading.Thread(target=lambda: self.files_q.put((root, list_files(root))), daemon=True).start()
+
+    def update_finder(self):
+        f = self.finder
+        files, low = f["files"], f["low"]
+        if files is None:
+            return
+        query, _ = parse_query(f["query"])
+        if not query:  # nothing typed yet: changed files first, like IntelliJ's recent files
+            st = self.tree.status
+
+            def unchanged(p):
+                kind = st.of(p, False)[0]
+                return kind is None or kind == IGNORED
+            f["results"] = [(0, p, []) for p in sorted(files, key=lambda p: (unchanged(p), p))[:FIND_SHOWN]]
+        else:
+            need = set(query)
+            scored = []
+            for path, lp in zip(files, low):
+                if need.issubset(lp):
+                    m = fuzzy(query, path, lp)
+                    if m:
+                        scored.append((m[0], path, m[1]))
+            f["results"] = heapq.nlargest(FIND_SHOWN, scored, key=lambda t: t[0])
+        f["sel"] = f["top"] = 0
+
+    def choose(self, rel, line=None, open_it=True):
+        """Show `rel` in the tree, and open it in the viewer."""
+        self.finder = None
+        self.tree.reveal(os.path.dirname(rel))
+        self.rebuild(keep=rel)
+        row = self.current()
+        if not row or row.rel != rel:  # hidden by "changes only" or "hide ignored"
+            self.tree.changes_only, self.tree.show_ignored = False, True
+            self.rebuild(keep=rel)
+            row = self.current()
+        if not row or row.rel != rel:
+            row = Row(os.path.join(self.tree.root, rel), rel, rel.count("/"), False)
+        if open_it:
+            self.send_to_viewer(row, focus=True, line=line)
+
+    def handle_finder(self, key):
+        f = self.finder
+        res = f["results"]
+        page = max(1, self.tree_height() - 3)
+        if key == 27:
+            self.finder = None
+        elif key in (10, 13, curses.KEY_ENTER, 9):
+            if res:
+                _, line = parse_query(f["query"])
+                self.choose(res[f["sel"]][1], line, open_it=key != 9)
+        elif key in (curses.KEY_UP, 16):
+            f["sel"] = max(0, f["sel"] - 1)
+        elif key in (curses.KEY_DOWN, 14):
+            f["sel"] = min(len(res) - 1, f["sel"] + 1)
+        elif key == curses.KEY_PPAGE:
+            f["sel"] = max(0, f["sel"] - page)
+        elif key == curses.KEY_NPAGE:
+            f["sel"] = max(0, min(len(res) - 1, f["sel"] + page))
+        elif key in (127, 8, curses.KEY_BACKSPACE):
+            f["query"] = f["query"][:-1]
+            self.update_finder()
+        elif key == 21:  # Ctrl+U
+            f["query"] = ""
+            self.update_finder()
+        elif key == 23:  # Ctrl+W
+            f["query"] = re.sub(r"[^/._\- ]*[/._\- ]?$", "", f["query"])
+            self.update_finder()
+        elif key == curses.KEY_MOUSE:
+            self.finder_mouse()
+        elif 32 <= key < 127:
+            f["query"] += chr(key)
+            self.update_finder()
+        return None
+
+    def finder_mouse(self):
+        try:
+            _, x, y, _, bstate = curses.getmouse()
+        except curses.error:
+            return
+        f = self.finder
+        if bstate & curses.BUTTON4_PRESSED:
+            f["sel"] = max(0, f["sel"] - 3)
+        elif bstate & getattr(curses, "BUTTON5_PRESSED", 0x200000):
+            f["sel"] = min(len(f["results"]) - 1, f["sel"] + 3)
+        elif bstate & (curses.BUTTON1_PRESSED | curses.BUTTON1_CLICKED):
+            i = f["top"] + y - 2
+            if y >= 2 and 0 <= i < len(f["results"]):
+                _, line = parse_query(f["query"])
+                self.choose(f["results"][i][1], line)
+
     def mouse(self):
         try:
             _, x, y, _, bstate = curses.getmouse()
@@ -801,6 +1007,10 @@ class App:
     def draw(self):
         self.scr.erase()
         h, w = self.scr.getmaxyx()
+        if self.finder is not None:
+            self.draw_finder(w)
+            self.scr.refresh()
+            return
         tw = self.tree_width()
         self.draw_header(tw)
         self.draw_tree(tw)
@@ -810,6 +1020,50 @@ class App:
         if self.help:
             self.draw_help()
         self.scr.refresh()
+
+    def draw_finder(self, width):
+        f = self.finder
+        h = self.scr.getmaxyx()[0]
+        dim = self.attr.get(DIM, 0)
+        self.put(0, 0, " Go to file", curses.A_BOLD, width)
+        res = f["results"]
+        if f["files"] is None:
+            count = "indexing…"
+        else:
+            count = f"{len(res)}{'+' if len(res) == FIND_SHOWN else ''} of {len(f['files']):,}"
+        self.put(0, max(12, width - len(count) - 1), count, dim)
+        self.put(1, 0, " ❯ " + f["query"] + "▏", 0, width)
+        rows = max(1, h - 3)
+        if f["sel"] < f["top"]:
+            f["top"] = f["sel"]
+        elif f["sel"] >= f["top"] + rows:
+            f["top"] = f["sel"] - rows + 1
+        st = self.tree.status
+        for y, (_, path, pos) in enumerate(res[f["top"]:f["top"] + rows], start=2):
+            i = f["top"] + y - 2
+            sel = i == f["sel"]
+            rev = curses.A_REVERSE if sel else 0
+            if sel:
+                self.put(y, 0, " " * width, rev, width)
+            kind = st.of(path, False)[0]
+            color = self.attr.get(kind, 0) if kind is not None else 0
+            cut = path.rfind("/") + 1
+            hits = set(pos)
+            x = 1
+            # file name, then its directory, dimmed; matched letters bold and underlined
+            for start, text, base in ((cut, path[cut:], color), (0, path[:cut].rstrip("/"), dim)):
+                for k, ch in enumerate(text):
+                    if x >= width - 1:
+                        break
+                    a = base | rev
+                    if start + k in hits:
+                        a |= curses.A_BOLD | curses.A_UNDERLINE
+                    self.put(y, x, ch, a, 1)
+                    x += 1
+                x += 2
+        if f["files"] is not None and not res:
+            self.put(2, 3, "no matching files", dim, width - 3)
+        self.put(h - 1, 1, "↵ open  tab show in tree  esc cancel", dim, width - 2)
 
     def draw_header(self, width):
         st = self.tree.status
@@ -914,7 +1168,7 @@ class App:
         if self.msg and time.time() - self.msg_at < 3:
             self.put(h - 1, 1, self.msg, curses.A_BOLD, width - 2)
             return
-        hint = "↵ open  p preview  d diff  e edit  c changes  ? help"
+        hint = "↵ open  / find  p preview  d diff  e edit  ? help"
         if width < len(hint) + 2:
             hint = "? help"
         self.put(h - 1, 1, hint, self.attr.get(DIM, 0), width - 2)
@@ -943,6 +1197,7 @@ def main():
     ap = argparse.ArgumentParser(description="IntelliJ-style file tree for Rex")
     ap.add_argument("dir", nargs="?", help="directory to show (default: followed terminal's, or .)")
     ap.add_argument("--follow", metavar="BLOCK", help="track this Rex terminal's working directory")
+    ap.add_argument("--find", action="store_true", help="start in Go to File")
     ap.add_argument("--restore", help=argparse.SUPPRESS)  # state saved by restart()
     args = ap.parse_args()
     state = None
@@ -965,6 +1220,8 @@ def main():
         elif start != root:
             app.tree.reveal(app.tree.rel(start))
             app.rebuild(keep=app.tree.rel(start))
+        if args.find:
+            app.open_finder()
         app.run()
 
     os.environ.setdefault("ESCDELAY", "25")
