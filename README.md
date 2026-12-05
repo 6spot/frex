@@ -1,0 +1,165 @@
+# frex
+
+An IntelliJ-style project tree, file viewer and editor for the [Rex](https://www.superlogical.com/rex) terminal.
+
+Press **Cmd+Shift+E** in a Rex terminal. A tree of the terminal's project opens on the left, coloured by git status the way IntelliJ colours it. Files open as tabs in a viewer pane in the same Rex tab, IntelliJ's editor area in miniature: syntax highlighting, change markers in the gutter, diffs, rendered Markdown, inline images. Press `e` and you're editing.
+
+```
+┌ Files ──────┬ README.md × │ main.py ● × │ Δ app.py × ──────┐
+│ ▾ src/      │  1   def main():                              │
+│   main.py   │  2 ▎     print("changed")                     │
+│   new.py    │  3 ▎                                          │
+│ README.md   ├────────────────────────────────────────────────┤
+│             │ ❯ your terminal                                │
+└─────────────┴────────────────────────────────────────────────┘
+```
+
+It's a "plugin" in the only sense Rex has today: a Lua module for Rex's config plus two Python programs that run in panes. No dependencies beyond Python and git. Pygments, for highlighting, is optional and the installer sets it up.
+
+## Install
+
+You need Rex, `python3` (3.8 or newer) and `git`.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/antonarhipov/frex/main/install.sh | sh
+```
+
+Or clone it wherever you like and run the installer from there, which is the better choice if you want to hack on it:
+
+```sh
+git clone https://github.com/antonarhipov/frex.git && cd frex && ./install.sh
+```
+
+The installer is short; read it first if you like. It:
+
+1. uses the checkout it runs from, or clones to `~/.local/share/frex` (set `FREX_HOME` to change that)
+2. makes a venv in the checkout with Pygments (`FREX_NO_PYGMENTS=1` skips it)
+3. writes `~/.config/rex/frex.lua`, a three-line loader pointing at the checkout
+4. appends `require("frex").setup{}` to `~/.config/rex/init.lua` between `-- >>> frex` and `-- <<< frex` markers, once, after backing it up to `init.lua.bak-frex`
+5. runs `rex config reload`
+
+Run it again to update. `./uninstall.sh` removes the loader and the marked block. `./uninstall.sh --purge` also deletes `~/.local/share/frex`.
+
+## Configure
+
+Options go in the `setup` call in `init.lua`. All of them are optional:
+
+```lua
+require("frex").setup{
+  key = "cmd+shift+e",            -- open / focus / close the tree
+  width = 0.25,                   -- share of the tab the tree opens at
+  narrower_key = "ctrl+cmd+left", -- resize the tree, `step` (0.05) per press,
+  wider_key = "ctrl+cmd+right",   --   between min_width (0.10) and max_width (0.60)
+  editor_keys = true,             -- pass Cmd+S, Cmd+Z, Shift+Cmd+Z to the editor
+}
+```
+
+Set any key to `false` to leave it unbound. The actions are also in the command palette ("Toggle File Tree", "File Tree: Wider", "File Tree: Narrower"), and you can run them with `rex do frex_tree`, `frex_tree_wider` and `frex_tree_narrower`.
+
+## The tree
+
+**Cmd+Shift+E** works like IntelliJ's Cmd+1. It opens the tree, focuses it if it's open elsewhere, and closes it if it's focused. The tree follows the directory of the terminal it was opened from. `cd` somewhere else and it re-roots at that git repository.
+
+| Colour (Darcula) | Meaning |
+| --- | --- |
+| green | added (staged new file) |
+| blue | modified, renamed, or a directory that contains changes |
+| red | unversioned (new, not added to git) |
+| grey | deleted, not yet committed (still shown in the tree) |
+| magenta, bold | merge conflict |
+| olive | ignored |
+
+The git `XY` code is shown at the right edge too, so you don't depend on colour alone.
+
+| Key | Action |
+| --- | --- |
+| `j`/`k`, arrows, mouse | move, click again to open |
+| `l`/`h` | expand / collapse (or go to parent) |
+| `Enter` | open the file in the viewer and focus it |
+| `o` / `Space` | open the file in the viewer, stay in the tree |
+| `d` | diff against HEAD in the viewer |
+| `e` | edit the file in the viewer |
+| `p` | inline preview, `v` switches content/diff, `J`/`K` scroll |
+| `c` | changes only (like IntelliJ's Commit view) |
+| `i` | show / hide ignored files |
+| `f` | follow the terminal's directory on/off |
+| `u` / `C` | move the root up / root at the selection |
+| `r`, `?`, `q` | refresh, help, quit |
+
+## The viewer
+
+The viewer opens above your terminal and is drawn like an editor, not like a terminal: a tab strip, a breadcrumb status bar, a scrollbar. It follows the Rex theme, light or dark, live. Code is highlighted in IntelliJ Light or Darcula colours. The gutter marks lines added (green), modified (blue) or deleted (red) since HEAD. Diffs show changed lines on tinted backgrounds. Markdown is rendered with headings, lists, task boxes, quotes, tables, highlighted code blocks and clickable links. Images are drawn inline with the kitty graphics protocol. PNG works anywhere. Other formats are converted with `sips` or Quick Look on macOS, or ImageMagick elsewhere.
+
+| Key | Action |
+| --- | --- |
+| `j`/`k`, `Space`/`b`, `g`/`G`, wheel | scroll |
+| `←`/`→` | scroll sideways |
+| `[`/`]`, `Tab`, `1`–`9`, click a tab | switch tabs |
+| `x`/`q`, click `×`, middle-click | close the tab |
+| `d` | diff against HEAD |
+| `m` | Markdown preview / source |
+| `w` | soft-wrap long lines |
+| `/`, `n`/`N` | find |
+| `e`, `Enter`, click the text | edit the file right here |
+| `E` | edit in `$EDITOR`, then come back |
+| `o` | open in the default app (`rex open`) |
+| `Esc` | back to the file tree |
+| `?` | key help |
+| `Q` | close the viewer pane |
+
+Open files reload when they change on disk.
+
+## Editing
+
+Press `e` or `Enter`, or click in the text, and the tab becomes an editor with a caret. Theme, highlighting and tabs stay the same. Gutter marks update as you type, worked out against HEAD in memory. `Esc` stops editing. For Markdown that takes you back to the rendered preview, if that's where you started. Unsaved tabs show `●` and keep your text until you save; `⌘S` works from the view too. Closing an unsaved tab, or the viewer, asks first.
+
+| Key | Action |
+| --- | --- |
+| `⌘S` / `⌃S` | save |
+| `⌘Z` / `⌃Z`, `⇧⌘Z` / `⌃Y` | undo, redo |
+| `⌃C`, `⌃X`, `⌘V` / `⌃V` | copy, cut (the whole line if nothing is selected), paste |
+| `⇧` + arrows, drag, double-click | select |
+| `⌥←`/`⌥→`, `⌥⌫` | move or delete by word |
+| `Home`/`End`, `⌃A`/`⌃E`, `⌃Home`/`⌃End` | line start (smart) and end, file start and end |
+| `Tab`/`⇧Tab` | indent / outdent (the selected lines, too) |
+| `⌃D` | duplicate the line or selection |
+| `⌃/` | comment / uncomment |
+| `⌥⇧↑`/`⌥⇧↓` | move lines |
+| `⌃K`, `⌃U` | delete to line end / start |
+| `⌃F`, `⌃G` / `⇧⌃G` | find, next, previous |
+| `⌃PgUp`/`⌃PgDn` | switch tabs |
+| `F1` | key help |
+
+Enter keeps the indent and indents after `{`, `[`, `(` (and `:` in Python and YAML). Between a pair of brackets it opens a block. Backspace in leading spaces goes back one indent level. Tabs or spaces, the indent width, CRLF line endings and the final newline are detected and kept. Only UTF-8 text up to 2 MB is edited in place. Anything else goes to `E`.
+
+If the file changes on disk while you edit, an unmodified buffer just reloads. A modified one keeps your text, and saving asks before overwriting.
+
+**Why Cmd works in a terminal.** The viewer turns on the kitty keyboard protocol, so Rex sends it `⌘` combinations, and a plain `Esc`, as distinct sequences. frex binds `⌘S`, `⌘Z` and `⇧⌘Z` so they reach the viewer. In other panes those keys pass straight through. `⌘C` is deliberately not bound, so Rex's own copy keeps working everywhere. Copy from the editor with `⌃C`. It goes to the system clipboard (`pbcopy`, `wl-copy`, `xclip` or `xsel`) and, through OSC 52, to the clipboard of the machine you're sitting at, even when the Rex server is remote.
+
+## How it works
+
+- `lua/frex.lua` defines the actions. It finds the focused terminal's cwd through the terminal block's `process` method, then splits a `Files` pane on the left of the tab.
+- `frex/tree.py` is a curses TUI. It runs `git status --porcelain -z --ignored` every 2 seconds in a background thread. It follows the terminal by streaming `rex events --json` and reacting to `pwd_changed` and `process_changed`.
+- `frex/viewer.py` draws with 24-bit colour, not curses, in a pane labelled `Viewer`. It listens on a Unix socket in `$TMPDIR` named after its own pane id. When you open a file, the tree looks for a `Viewer` pane in its own Rex tab and sends the file there. Only if there's none does it start one, above the terminal. So closing and reopening the tree keeps the same viewer and its tabs.
+- Both programs reload themselves when their source file changes, keeping their state, unsaved edits included. Updating frex doesn't mean closing panes.
+- Everything runs on the machine of the Rex server that owns the session, so it works against remote servers too.
+
+## Development
+
+Clone, run `./install.sh` from the clone, and edit in place. Open panes pick up Python changes by themselves. After changing `lua/frex.lua`, run `rex config reload`.
+
+Tests are headless and use only the standard library. Pygments-dependent cases are skipped without it:
+
+```sh
+python3 -m unittest discover -s tests
+```
+
+## Limitations
+
+- Rex is in beta, and frex uses its newer APIs (`block.event`, `session.new_split`, `process_changed` events). It was built against the Rex release of December 2026. If something breaks after a Rex update, please open an issue.
+- The editor is deliberately small: no completion, multiple carets, soft wrap or autosave.
+- Inline images need a terminal that speaks the kitty graphics protocol. Rex does.
+
+## License
+
+[MIT](LICENSE)

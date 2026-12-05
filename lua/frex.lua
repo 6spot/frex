@@ -1,0 +1,244 @@
+-- frex: an IntelliJ-style project tree, viewer and editor for Rex.
+-- https://github.com/antonarhipov/frex
+--
+-- install.sh puts a small frex.lua next to init.lua that loads this file and
+-- sets M.root to the checkout. Then, in init.lua:
+--
+--   require("frex").setup{}
+--
+-- Options (all optional):
+--   key           "cmd+shift+e"     open / focus / close the tree
+--   width         0.25              share of the tab the tree opens at
+--   step          0.05              how much the resize keys change it
+--   min_width     0.10, max_width 0.60
+--   narrower_key  "ctrl+cmd+left",  wider_key "ctrl+cmd+right"
+--   editor_keys   true              pass Cmd+S, Cmd+Z, Shift+Cmd+Z to the viewer
+--   python        "python3"         the interpreter that runs the tree
+--   script        <root>/frex/tree.py
+-- Set a key to false to leave it unbound.
+--
+-- The frex_tree action opens a tree pane on the left of the current tab,
+-- focuses it if it is open but not focused, and closes it if it is focused.
+-- The tree follows the directory of the terminal it was opened from.
+
+local M = {}
+
+-- The checkout this file lives in. install.sh's loader sets it; otherwise
+-- it's worked out from this file's own path.
+M.root = nil
+
+local function default_root()
+  local src = debug and debug.getinfo and debug.getinfo(1, "S").source or ""
+  local dir = src:match("^@?(.*)/lua/[^/]*$")
+  return dir
+end
+
+local TERMINAL = "com.superlogical.terminal"
+local LABEL = "Files"
+local VIEWER = "Viewer"
+
+local function block_info(block_id)
+  local res = rex.session.list_blocks{}
+  for _, b in ipairs(res and res.blocks or {}) do
+    if b.block_id == block_id then return b end
+  end
+end
+
+-- The terminal the tree should follow: the focused one, unless focus is on
+-- frex's own panes, in which case another terminal in the same tab.
+local function terminal_in(window_id, preferred)
+  local res = rex.session.list_blocks{}
+  local fallback
+  for _, b in ipairs(res and res.blocks or {}) do
+    if b.window_id == window_id and b.placement == "placed"
+       and b.label ~= LABEL and b.label ~= VIEWER
+       and b.creator_name == TERMINAL then
+      if b.block_id == preferred then return b.block_id end
+      fallback = fallback or b.block_id
+    end
+  end
+  return fallback
+end
+
+local function tree_in(window_id)
+  local res = rex.session.list_blocks{}
+  for _, b in ipairs(res and res.blocks or {}) do
+    if b.window_id == window_id and b.label == LABEL and b.placement == "placed" then
+      return b.block_id
+    end
+  end
+end
+
+-- The root of the tab's tiled layout, so the tree spans the whole tab height.
+local function layout_root(window_id, fallback)
+  local view = rex.session.view{}
+  for _, w in ipairs(view and view.windows or {}) do
+    if w.window_id == window_id then
+      for _, layer in ipairs(w.layers or {}) do
+        if layer.kind == "tiled" and layer.layout then
+          local l = layer.layout
+          return (l.split and l.split.split_id) or l.block_id or fallback
+        end
+      end
+    end
+  end
+  return fallback
+end
+
+local function cwd_of(block_id)
+  local p = rex.block.call(TERMINAL, "process", { block_id = block_id })
+  if p and p.foreground and p.foreground.cwd then return p.foreground.cwd end
+  if p and p.ancestors and p.ancestors[1] then return p.ancestors[1].cwd end
+  return os.getenv("HOME")
+end
+
+-- The split whose left side is the tree, found in the tab's layout.
+local function tree_split(node, tree)
+  if not node or not node.split then return nil end
+  local s = node.split
+  if s.direction == "horizontal" and s.before and s.before.block_id == tree then return s end
+  return tree_split(s.before, tree) or tree_split(s.after, tree)
+end
+
+local function first_block(node)
+  if node.block_id then return node.block_id end
+  return first_block(node.split.before)
+end
+
+local function resize_tree(ctx, delta, opts)
+  local focused = ctx.block_id and block_info(ctx.block_id)
+  if not focused then return end
+  local tree = tree_in(focused.window_id)
+  if not tree then return { error = "no file tree in this tab" } end
+  local view = rex.session.view{}
+  for _, w in ipairs(view and view.windows or {}) do
+    if w.window_id == focused.window_id then
+      for _, layer in ipairs(w.layers or {}) do
+        local s = layer.kind == "tiled" and tree_split(layer.layout, tree)
+        if s then
+          local ratio = math.max(opts.min_width or 0.10,
+                        math.min(opts.max_width or 0.60, (s.ratio or 0.25) + delta))
+          local _, err = rex.session.resize_pane{
+            direction = "horizontal",
+            before_block_id = tree,
+            after_block_id = first_block(s.after),
+            ratio = ratio,
+          }
+          if err then error(err, 0) end
+          return { ratio = ratio }
+        end
+      end
+    end
+  end
+end
+
+function M.setup(opts)
+  opts = opts or {}
+  local root = M.root or default_root()
+  local script = opts.script or (root and root .. "/frex/tree.py")
+  assert(script, "frex.setup: can't find tree.py; pass script = \"/path/to/frex/tree.py\"")
+  local python = opts.python or "python3"
+
+  rex.action{
+    name = "frex_tree",
+    title = "Toggle File Tree",
+    description = "Show the project tree with git status colours beside this terminal",
+    keywords = "files project explorer git tree",
+    run = function(ctx)
+      local focused = ctx.block_id and block_info(ctx.block_id)
+      if not focused then error("no focused block", 0) end
+      local win = focused.window_id
+
+      -- Like IntelliJ's Cmd+1: focus the tree if it's open elsewhere,
+      -- close it if it's focused, open it if there's none.
+      local existing = tree_in(win)
+      if existing and existing ~= focused.block_id then
+        rex.session.focus_block{ block_id = existing }
+        return { focused = existing }
+      elseif existing then
+        rex.call("block.close", { session_id = ctx.session_id, block_id = existing })
+        return { closed = existing }
+      end
+
+      -- With only frex panes left in the tab, the tree goes next to the viewer
+      -- and follows nothing.
+      local anchor = terminal_in(win, focused.block_id)
+      local cwd = cwd_of(anchor or focused.block_id)
+      local command = { python, script, cwd }
+      if anchor then command = { python, script, "--follow", anchor, cwd } end
+      local res, err = rex.session.new_split{
+        anchor_id = layout_root(win, focused.block_id),
+        direction = "horizontal",
+        side = "before",
+        ratio = opts.width or opts.ratio or 0.25,
+        focus = true,
+        layout = {
+          block = {
+            flavor = TERMINAL .. ".shell",
+            label = LABEL,
+            options = {
+              command = command,
+              cwd = cwd,
+            },
+          },
+        },
+      }
+      if err then error(err, 0) end
+      return res
+    end,
+  }
+
+  local step = opts.step or 0.05
+  rex.action{
+    name = "frex_tree_wider",
+    title = "File Tree: Wider",
+    keywords = "files tree resize width grow",
+    repeats = true,
+    run = function(ctx) return resize_tree(ctx, step, opts) end,
+  }
+  rex.action{
+    name = "frex_tree_narrower",
+    title = "File Tree: Narrower",
+    keywords = "files tree resize width shrink",
+    repeats = true,
+    run = function(ctx) return resize_tree(ctx, -step, opts) end,
+  }
+
+  -- The viewer edits files. Pass it Cmd+S, Cmd+Z and Shift+Cmd+Z, as keys it
+  -- reads in the kitty keyboard protocol. In any other pane the key goes on
+  -- to the pane as if it weren't bound.
+  if opts.editor_keys ~= false then
+    local keys = {
+      ["cmd+s"] = { "key_s", 115, "super" },
+      ["cmd+z"] = { "key_z", 122, "super" },
+      ["shift+cmd+z"] = { "key_z", 122, "shift+super" },
+    }
+    for combo, k in pairs(keys) do
+      rex.bind(combo, function(ctx)
+        local b = ctx.block_id and block_info(ctx.block_id)
+        if not (b and b.label == VIEWER) then return false end
+        rex.call("block.event", {
+          session_id = ctx.session_id,
+          block_id = ctx.block_id,
+          event = { type = "key", payload = {
+            key = k[1], mods = k[3], consumed_mods = "", text = "",
+            unshifted_codepoint = k[2], composing = false, action = "press",
+          } },
+        })
+        return true
+      end)
+    end
+  end
+
+  if opts.key ~= false then
+    rex.bind(opts.key or "cmd+shift+e", "frex_tree")
+  end
+  if opts.wider_key ~= false then
+    rex.bind(opts.wider_key or "ctrl+cmd+right", "frex_tree_wider")
+  end
+  if opts.narrower_key ~= false then
+    rex.bind(opts.narrower_key or "ctrl+cmd+left", "frex_tree_narrower")
+  end
+end
+
+return M
