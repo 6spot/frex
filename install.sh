@@ -30,7 +30,11 @@ command -v git >/dev/null 2>&1 || die "git is needed"
 command -v rex >/dev/null 2>&1 || say "warning: rex isn't on PATH; frex runs inside Rex (https://www.superlogical.com/rex)"
 
 # 1. the code
-here=$(cd "$(dirname "$0")" 2>/dev/null && pwd || true)
+# Run as a file (./install.sh), $0 is its path. Piped into sh, it's just "sh".
+here=
+case $0 in
+    *install.sh) [ -f "$0" ] && here=$(cd "$(dirname "$0")" && pwd) ;;
+esac
 if [ -n "$here" ] && [ -f "$here/lua/frex.lua" ] && [ -f "$here/frex/tree.py" ]; then
     ROOT=$here
     say "using the checkout in $ROOT"
