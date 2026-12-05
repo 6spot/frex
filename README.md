@@ -4,15 +4,7 @@ An IntelliJ-style project tree, file viewer and editor for the [Rex](https://www
 
 Press **Cmd+Shift+E** in a Rex terminal. A tree of the terminal's project opens on the left, coloured by git status the way IntelliJ colours it. Files open as tabs in a viewer pane in the same Rex tab, IntelliJ's editor area in miniature: syntax highlighting, change markers in the gutter, diffs, rendered Markdown, inline images. Press `e` and you're editing.
 
-```
-┌ Files ──────┬ README.md × │ main.py ● × │ Δ app.py × ──────┐
-│ ▾ src/      │  1   def main():                              │
-│   main.py   │  2 ▎     print("changed")                     │
-│   new.py    │  3 ▎                                          │
-│ README.md   ├────────────────────────────────────────────────┤
-│             │ ❯ your terminal                                │
-└─────────────┴────────────────────────────────────────────────┘
-```
+![frex in Rex: the git-coloured project tree on the left, a Markdown file rendered in the viewer's tabs at the top right, the terminal below](docs/screenshot.png)
 
 It's a "plugin" in the only sense Rex has today: a Lua module for Rex's config plus two Python programs that run in panes. No dependencies beyond Python and git. Pygments, for highlighting, is optional and the installer sets it up.
 
