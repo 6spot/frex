@@ -6,6 +6,8 @@ Press **Cmd+Shift+E** in a Rex terminal. A tree of the terminal's project opens 
 
 ![frex in Rex: the git-coloured project tree on the left, a Markdown file rendered in the viewer's tabs at the top right, the terminal below](docs/screenshot.png)
 
+![The frex tree beside a Claude Code session in the same Rex tab: it works next to any terminal program, so you can watch which files an agent touches](docs/screenshot-agent.png)
+
 It's a "plugin" in the only sense Rex has today: a Lua module for Rex's config plus two Python programs that run in panes. No dependencies beyond Python and git. Pygments, for highlighting, is optional and the installer sets it up.
 
 ## Install
@@ -62,10 +64,6 @@ Set any key to `false` to leave it unbound. The actions are also in the command 
 | olive | ignored |
 
 The git `XY` code is shown at the right edge too, so you don't depend on colour alone.
-
-The tree works beside any terminal program, not just a shell. Here it sits next to a coding agent's session, so you can watch which files it touches:
-
-![The frex tree beside a Claude Code session in the same Rex tab](docs/screenshot-agent.png)
 
 | Key | Action |
 | --- | --- |
