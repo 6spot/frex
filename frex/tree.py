@@ -737,6 +737,7 @@ class App:
         self.cwds = queue.Queue()
         self.status_q = queue.Queue()
         self.sent_base = (None, None)  # what the viewer was last told to compare with
+        self.changes_before_branch = False  # the c filter before b turned it on
         self.status_wake = threading.Event()
         self.next_listing = 0
         self.code = CodeWatch()
@@ -939,10 +940,14 @@ class App:
         back with HEAD. Turning it on also shows changed files only."""
         self.tree.branch_mode = not self.tree.branch_mode
         if self.tree.branch_mode:
+            self.changes_before_branch = self.tree.changes_only
             self.tree.changes_only = True
             self.say("comparing with the base branch")
         else:
+            # Back to the tree as it was before b: the whole tree, unless c was on.
+            self.tree.changes_only = self.changes_before_branch
             self.say("comparing with HEAD")
+        self.rebuild()
         self.preview_cache = (None, None, [])
         self.refresh_status()
 
@@ -968,7 +973,7 @@ class App:
         state = {"root": self.tree.root, "expanded": sorted(self.tree.expanded),
                  "sel": row.rel if row else None, "following": self.following,
                  "changes_only": self.tree.changes_only, "show_ignored": self.tree.show_ignored,
-                 "branch_mode": self.tree.branch_mode,
+                 "branch_mode": self.tree.branch_mode, "changes_before_branch": self.changes_before_branch,
                  "preview": self.preview, "preview_diff": self.preview_diff}
         fd, path = tempfile.mkstemp(prefix="frex-tree-", suffix=".json")
         with os.fdopen(fd, "w") as f:
@@ -984,6 +989,7 @@ class App:
         self.following = state.get("following", self.following)
         self.tree.changes_only = state.get("changes_only", False)
         self.tree.branch_mode = state.get("branch_mode", False)
+        self.changes_before_branch = state.get("changes_before_branch", False)
         self.tree.show_ignored = state.get("show_ignored", True)
         self.preview = state.get("preview", False)
         self.preview_diff = state.get("preview_diff", False)
