@@ -227,6 +227,12 @@ Tests are headless and use only the standard library. Pygments-dependent cases a
 python3 -m unittest discover -s tests
 ```
 
+Every function in `frex/` declares its parameter types, and its return type if it returns a value. The types come from the standard library and frex's own classes. [Ruff](https://docs.astral.sh/ruff/) checks that each type is written down; it doesn't check that the types are correct. The rules are in `ruff.toml`:
+
+```sh
+ruff check        # or, without installing it: uvx ruff check
+```
+
 ## Limitations
 
 - Rex is in beta, and frex uses its newer APIs (`block.event`, `session.new_split`, `process_changed` events). It was built against the Rex release of December 2026. If something breaks after a Rex update, please open an issue.

@@ -82,11 +82,11 @@ NAME = {
 }
 
 
-def enabled():
+def enabled() -> bool:
     return os.environ.get("FREX_ICONS", "1") not in ("0", "false", "no", "off")
 
 
-def icon_for(name, is_dir=False, is_open=False):
+def icon_for(name: str, is_dir: bool = False, is_open: bool = False) -> tuple:
     """(glyph, rgb) for a file or folder name."""
     if is_dir:
         return FOLDER_OPEN if is_open else FOLDER
@@ -98,7 +98,7 @@ def icon_for(name, is_dir=False, is_open=False):
     return EXT.get(os.path.splitext(name)[1].lower(), DEFAULT)
 
 
-def xterm256(rgb):
+def xterm256(rgb: tuple) -> int:
     """Nearest colour in the 6x6x6 cube of the 256-colour palette."""
     steps = (0, 95, 135, 175, 215, 255)
     idx = [min(range(6), key=lambda i: abs(steps[i] - c)) for c in rgb]

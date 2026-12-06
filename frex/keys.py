@@ -88,12 +88,12 @@ NAMED = {"space", "enter", "tab", "shift+tab", "esc", "backspace", "delete", "up
 SHOW = {"up": "↑", "down": "↓", "left": "←", "right": "→", "space": "space"}
 
 
-def config_path():
+def config_path() -> str:
     base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
     return os.path.join(base, "frex", "keys.conf")
 
 
-def normalize(name, pane):
+def normalize(name: str, pane: str) -> "str | None":
     """A key name as the config spells it -> canonical name, or None if invalid."""
     name = name.strip()
     if len(name) == 1:
@@ -115,7 +115,7 @@ def normalize(name, pane):
 class KeyMap:
     """key name -> action for one pane, defaults plus keys.conf."""
 
-    def __init__(self, pane, path=None):
+    def __init__(self, pane: str, path: "str | None" = None):
         self.pane = pane
         self.table = TABLES[pane]
         self.path = path or config_path()
@@ -163,7 +163,7 @@ class KeyMap:
         self.keys = keys
         self.action = {k: a for a, names in keys.items() for k in names}
 
-    def changed(self):
+    def changed(self) -> bool:
         """Reload if keys.conf changed; at most every 2 seconds. True if it did."""
         if time.time() - self.checked < 2:
             return False
@@ -177,10 +177,10 @@ class KeyMap:
         self.load()
         return True
 
-    def get(self, key):
+    def get(self, key: "str | None") -> "str | None":
         return self.action.get(key)
 
-    def help(self):
+    def help(self) -> list:
         """[(keys as shown, description)] in table order, unbound actions left out."""
         rows = []
         for action, _, what in self.table:
@@ -190,7 +190,7 @@ class KeyMap:
         return rows
 
 
-def template():
+def template() -> str:
     """Every action with its defaults, commented out: a starting keys.conf."""
     out = ["# frex keys. Uncomment a line and change it; anything left as is keeps",
            "# its default. Several keys: separate them with spaces. none unbinds.",
