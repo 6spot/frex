@@ -14,7 +14,7 @@ frex doesn't turn the terminal into an IDE. It gives the terminal a window onto 
 
 Press **Cmd+Shift+E** in a Rex terminal. A tree of the terminal's project opens on the left, coloured by git status the way IntelliJ colours it. Files open as tabs in a viewer pane in the same Rex tab, IntelliJ's editor area in miniature: syntax highlighting, change markers in the gutter, diffs, rendered Markdown, inline images. Press `e` and you're editing.
 
-![frex in Rex: the git-coloured project tree on the left, a Markdown file rendered in the viewer's tabs at the top right, the terminal below](docs/screenshot.png)
+![frex in Rex: the git-coloured project tree on the left, a coding agent at work beside it, and Rex's frame around the focused pane](docs/screenshot.png)
 
 ![The frex tree beside a Claude Code session in the same Rex tab: it works next to any terminal program, so you can watch which files an agent touches](docs/screenshot-agent.png)
 
