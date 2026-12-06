@@ -50,6 +50,7 @@ from collections import namedtuple
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import icons  # noqa: E402  (next to this file)
 import keys  # noqa: E402
+import leaf  # noqa: E402
 
 try:
     from pygments import lex
@@ -2445,6 +2446,8 @@ class App:
         elif act == "open_app" and d:
             if self.rex("open", d.path):
                 self.say(f"Opening {d.name} in its default app")
+        elif leaf.handle_viewer(self, act, d):
+            pass
         elif act == "reload" and d:
             if d.ed and d.ed.dirty:
                 self.say("Not reloading: you have unsaved changes")

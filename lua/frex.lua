@@ -46,6 +46,11 @@ local function block_info(block_id)
   end
 end
 
+local function is_leaf_pane(block_id)
+  local p = rex.block.call(TERMINAL, "process", { block_id = block_id })
+  return p and p.foreground and p.foreground.name == "leaf"
+end
+
 -- The terminal the tree should follow: the focused one, unless focus is on
 -- frex's own panes, in which case another terminal in the same tab.
 local function terminal_in(window_id, preferred)
@@ -54,7 +59,8 @@ local function terminal_in(window_id, preferred)
   for _, b in ipairs(res and res.blocks or {}) do
     if b.window_id == window_id and b.placement == "placed"
        and b.label ~= LABEL and b.label ~= VIEWER
-       and b.creator_name == TERMINAL then
+       and b.creator_name == TERMINAL
+       and not is_leaf_pane(b.block_id) then
       if b.block_id == preferred then return b.block_id end
       fallback = fallback or b.block_id
     end

@@ -22,6 +22,9 @@ import os
 import sys
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import leaf  # noqa: E402
+
 # (action, default keys, what it does)
 TREE = [
     ("down", "j down", "move down"),
@@ -51,6 +54,7 @@ TREE = [
     ("refresh", "r", "refresh"),
     ("help", "?", "this help"),
     ("quit", "q", "close the tree"),
+    *leaf.TREE_KEYS,
 ]
 
 VIEWER = [
@@ -80,6 +84,7 @@ VIEWER = [
     ("back", "esc", "back to the file tree"),
     ("help", "? f1", "this help"),
     ("quit", "Q ctrl+c", "close the viewer"),
+    *leaf.VIEWER_KEYS,
 ]
 
 TABLES = {"tree": TREE, "viewer": VIEWER}

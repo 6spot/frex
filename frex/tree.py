@@ -30,6 +30,7 @@ from urllib.parse import unquote, urlparse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import icons  # noqa: E402  (next to this file)
 import keys  # noqa: E402
+import leaf  # noqa: E402
 
 # ---------------------------------------------------------------- git status
 
@@ -947,6 +948,8 @@ class App:
             self.say(err)
 
     def open_file(self, row, focus=True):
+        if focus and not row.deleted and leaf.should_open(row.path):
+            return leaf.open_row(self, row)
         self.send_to_viewer(row, focus=focus)
 
     def edit_file(self, row):
@@ -1195,6 +1198,8 @@ class App:
             self.say("refreshing")
         elif act == "help":
             self.help = True
+        elif leaf.handle_tree(self, act, row):
+            pass
         cur = self.current()
         if (cur.rel if cur else None) != (row.rel if row else None):
             self.preview_scroll = 0
@@ -1248,7 +1253,10 @@ class App:
         if not row or row.rel != rel:
             row = Row(os.path.join(self.tree.root, rel), rel, rel.count("/"), False)
         if open_it:
-            self.send_to_viewer(row, focus=True, line=line)
+            if line is None and not row.deleted and leaf.should_open(row.path):
+                leaf.open_row(self, row)
+            else:
+                self.send_to_viewer(row, focus=True, line=line)
 
     def handle_finder(self, key):
         f = self.finder
