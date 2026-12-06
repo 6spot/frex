@@ -1398,7 +1398,9 @@ class App:
             attr = self.attr.get(kind, 0) if kind is not None else 0
             if self.top + y - 1 == self.sel:
                 attr |= curses.A_REVERSE
-                self.put(y, 0, " " * width, curses.A_REVERSE, width)
+                # Fill with the row's own colours, so the bar is one colour from
+                # edge to edge, not the name's colour on a default-coloured bar.
+                self.put(y, 0, " " * width, attr, width)
             indent = "  " * row.depth
             is_open = row.is_dir and self.tree.is_open(row.rel)
             arrow = ("▾ " if is_open else "▸ ") if row.is_dir else "  "
