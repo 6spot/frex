@@ -2,6 +2,16 @@
 
 An IntelliJ-style project tree, file viewer and editor for the [Rex](https://www.superlogical.com/rex) terminal.
 
+## The idea
+
+These days my terminal tabs mostly run coding agents. The agent does the work. My job is to keep up with it: what does the project look like, which files did it just touch, what exactly changed in them. For that I don't need an IDE. I need a quick look, without leaving the tab.
+
+So that's frex. The agent runs in a Rex tab. When I want to check on it, **Cmd+Shift+E** opens the project tree beside it, in the same tab. Changed files stand out in their git colours, with `+/−` line counts. `b` narrows the tree to everything the branch has changed so far, the pull request before there's a pull request. If a file needs a closer look, it opens in a viewer pane next to the agent, as the file or as its diff. A line I really must fix, I fix right there. Then **Cmd+Shift+E** again, and the panel is gone. The agent never stopped, and I never left the tab.
+
+frex doesn't turn the terminal into an IDE. It gives the terminal a window onto the project, open only while you look.
+
+## How it looks
+
 Press **Cmd+Shift+E** in a Rex terminal. A tree of the terminal's project opens on the left, coloured by git status the way IntelliJ colours it. Files open as tabs in a viewer pane in the same Rex tab, IntelliJ's editor area in miniature: syntax highlighting, change markers in the gutter, diffs, rendered Markdown, inline images. Press `e` and you're editing.
 
 ![frex in Rex: the git-coloured project tree on the left, a Markdown file rendered in the viewer's tabs at the top right, the terminal below](docs/screenshot.png)
