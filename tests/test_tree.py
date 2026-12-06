@@ -75,6 +75,33 @@ class Icons(unittest.TestCase):
         self.assertEqual(t.icons.xterm256((255, 255, 255)), 231)
 
 
+class Settings(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="frex-test-")
+        self.old = os.environ.get("XDG_STATE_HOME")
+        os.environ["XDG_STATE_HOME"] = self.dir
+
+    def tearDown(self):
+        if self.old is None:
+            os.environ.pop("XDG_STATE_HOME", None)
+        else:
+            os.environ["XDG_STATE_HOME"] = self.old
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_round_trip(self):
+        self.assertEqual(t.load_settings(), {})
+        t.save_settings(show_ignored=False)
+        t.save_settings(other=1)
+        self.assertEqual(t.load_settings(), {"show_ignored": False, "other": 1})
+        self.assertTrue(t.settings_path().startswith(self.dir))
+
+    def test_broken_file_is_ignored(self):
+        os.makedirs(os.path.dirname(t.settings_path()))
+        with open(t.settings_path(), "w") as f:
+            f.write("{not json")
+        self.assertEqual(t.load_settings(), {})
+
+
 class Index(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="frex-test-")

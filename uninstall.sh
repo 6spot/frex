@@ -31,9 +31,10 @@ elif [ -f "$INIT" ] && grep -q 'require("frex")' "$INIT"; then
     say "init.lua still has require(\"frex\") outside the frex markers; remove it by hand"
 fi
 
-if [ "${1:-}" = "--purge" ] && [ -d "$ROOT" ]; then
-    rm -rf "$ROOT"
-    say "deleted $ROOT"
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}/frex
+if [ "${1:-}" = "--purge" ]; then
+    if [ -d "$ROOT" ]; then rm -rf "$ROOT"; say "deleted $ROOT"; fi
+    if [ -d "$STATE" ]; then rm -rf "$STATE"; say "deleted your frex settings in $STATE"; fi
 fi
 
 if command -v rex >/dev/null 2>&1 && rex config reload >/dev/null 2>&1; then

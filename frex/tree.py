@@ -38,6 +38,37 @@ HIDDEN = {".git", ".DS_Store"}
 STATUS_INTERVAL = 2.0
 
 
+# ---------------------------------------------------------------- settings
+# View choices that should outlive the pane, such as hiding ignored files.
+
+def settings_path():
+    base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    return os.path.join(base, "frex", "settings.json")
+
+
+def load_settings():
+    try:
+        with open(settings_path()) as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_settings(**changes):
+    data = load_settings()
+    data.update(changes)
+    path = settings_path()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(data, f, indent=2, sort_keys=True)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
 def git(root, *args, timeout=10):
     try:
         r = subprocess.run(["git", *args], cwd=root, capture_output=True, timeout=timeout)
@@ -548,6 +579,7 @@ class App:
     def __init__(self, scr, root, follow):
         self.scr = scr
         self.tree = Tree(root)
+        self.tree.show_ignored = load_settings().get("show_ignored", True)
         self.viewer = Viewer(follow)
         self.rows = []
         self.sel = 0
@@ -856,6 +888,7 @@ class App:
             self.say("changes only" if self.tree.changes_only else "all files")
         elif key == ord("i"):
             self.tree.show_ignored = not self.tree.show_ignored
+            save_settings(show_ignored=self.tree.show_ignored)  # next trees start the same way
             self.rebuild()
             self.say("ignored shown" if self.tree.show_ignored else "ignored hidden")
         elif key == ord("f"):

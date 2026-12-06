@@ -32,7 +32,7 @@ The installer is short; read it first if you like. It:
 4. appends `require("frex").setup{}` to `~/.config/rex/init.lua` between `-- >>> frex` and `-- <<< frex` markers, once, after backing it up to `init.lua.bak-frex`
 5. runs `rex config reload`
 
-Run it again to update. `./uninstall.sh` removes the loader and the marked block. `./uninstall.sh --purge` also deletes `~/.local/share/frex`.
+Run it again to update. `./uninstall.sh` removes the loader and the marked block. `./uninstall.sh --purge` also deletes `~/.local/share/frex` and the remembered settings in `~/.local/state/frex`.
 
 ## Configure
 
@@ -80,7 +80,7 @@ Files and folders get type icons, coloured by language, as in IntelliJ, and so d
 | `e` | edit the file in the viewer |
 | `p` | inline preview, `v` switches content/diff, `J`/`K` scroll |
 | `c` | changes only (like IntelliJ's Commit view) |
-| `i` | show / hide ignored files |
+| `i` | show / hide ignored files (remembered for the next tree) |
 | `f` | follow the terminal's directory on/off |
 | `u` / `C` | move the root up / root at the selection |
 | `r`, `?`, `q` | refresh, help, quit |
