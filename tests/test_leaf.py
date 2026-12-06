@@ -21,6 +21,8 @@ def _load(name, filename):
 
 leaf = _load("leaf_mod", "leaf.py")
 keys = _load("keys_mod", "keys.py")
+icons = _load("icons_mod", "icons.py")
+rex_icons = _load("rex_icons_mod", "rex_icons.py")
 
 
 class LeafRoutingTests(unittest.TestCase):
@@ -197,6 +199,58 @@ class LeafHandlersAndKeysTests(unittest.TestCase):
             viewer="blk-viewer",
         )
         self.assertEqual(msgs[-1], "Opening README.md in Leaf")
+
+
+class RexIconsTests(unittest.TestCase):
+    def test_rex_style_icons_applied(self):
+        self.assertEqual(icons.icon_for("notes.md")[0], "\ueb1d")
+        self.assertEqual(icons.icon_for("private-key.pem")[0], "\ueb11")
+        self.assertEqual(icons.icon_for("app.jar")[0], "\ueb29")
+        self.assertEqual(icons.icon_for("arch.excalidraw")[0], "\uea73")
+        self.assertEqual(icons.icon_for("sheet.xlsx")[0], "\uebb7")
+        self.assertEqual(icons.icon_for("src", is_dir=True)[0], "\uea83")
+        self.assertEqual(icons.icon_for("src", is_dir=True, is_open=True)[0], "\ueaf7")
+
+    def test_classic_style_opt_out(self):
+        with mock.patch.dict(os.environ, {"FREX_ICON_STYLE": "classic"}):
+            classic = _load("icons_classic", "icons.py")
+        self.assertEqual(classic.icon_for("notes.md")[0], "\ue609")
+
+    def test_all_rex_glyphs_are_valid_single_cells_and_in_rex_font(self):
+        all_icons = [rex_icons.FOLDER, rex_icons.FOLDER_OPEN, rex_icons.DEFAULT]
+        all_icons += list(rex_icons.EXT.values()) + list(rex_icons.NAME.values())
+        for glyph, rgb in all_icons:
+            self.assertEqual(len(glyph), 1)
+            self.assertEqual(len(rgb), 3)
+        ttf = "/Applications/Rex.app/Contents/Resources/swift-ghostty_GhosttyRender.bundle/Contents/Resources/SymbolsNerdFont-Regular.ttf"
+        if os.path.exists(ttf):
+            import struct
+            with open(ttf, "rb") as f:
+                data = f.read()
+            nt = struct.unpack(">H", data[4:6])[0]
+            cmap_off = next(
+                struct.unpack(">I", data[20 + i * 16:24 + i * 16])[0]
+                for i in range(nt) if data[12 + i * 16:16 + i * 16] == b"cmap"
+            )
+            n_sub = struct.unpack(">H", data[cmap_off + 2:cmap_off + 4])[0]
+            cps = set()
+            for i in range(n_sub):
+                t = cmap_off + struct.unpack(">I", data[cmap_off + 8 + i * 8:cmap_off + 12 + i * 8])[0]
+                fmt = struct.unpack(">H", data[t:t + 2])[0]
+                if fmt == 4:
+                    sc = struct.unpack(">H", data[t + 6:t + 8])[0] // 2
+                    ends = struct.unpack(f">{sc}H", data[t + 14:t + 14 + 2 * sc])
+                    starts = struct.unpack(f">{sc}H", data[t + 16 + 2 * sc:t + 16 + 4 * sc])
+                    for s, e in zip(starts, ends):
+                        if s != 0xFFFF:
+                            cps.update(range(s, e + 1))
+                elif fmt == 12:
+                    ng = struct.unpack(">I", data[t + 12:t + 16])[0]
+                    for g in range(ng):
+                        s, e, _ = struct.unpack(">III", data[t + 16 + g * 12:t + 28 + g * 12])
+                        cps.update(range(s, e + 1))
+            for glyph, _ in all_icons:
+                self.assertIn(ord(glyph), cps, f"U+{ord(glyph):04X} missing from Rex font")
 
 
 if __name__ == "__main__":

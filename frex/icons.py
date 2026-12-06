@@ -103,3 +103,9 @@ def xterm256(rgb):
     steps = (0, 95, 135, 175, 215, 255)
     idx = [min(range(6), key=lambda i: abs(steps[i] - c)) for c in rgb]
     return 16 + 36 * idx[0] + 6 * idx[1] + idx[2]
+
+
+import sys as _sys  # noqa: E402
+_sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import rex_icons  # noqa: E402
+rex_icons.apply(globals())
