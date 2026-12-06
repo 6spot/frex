@@ -183,6 +183,28 @@ class BranchMode(unittest.TestCase):
                          {"src/a.py": "M ", "src/new.py": "A ", "src/old.py": "D "})
         self.assertEqual(set(t.Status.load(self.dir).files), {"src/a.py"})
 
+    def test_line_counts(self):
+        with open(os.path.join(self.dir, "src", "scratch.txt"), "w") as f:
+            f.write("one\ntwo\nthree")  # untracked, no final newline
+        with open(os.path.join(self.dir, "src", "blob.bin"), "wb") as f:
+            f.write(b"\0\1\2")
+        head = t.Status.load(self.dir)
+        self.assertEqual(head.lines["src/a.py"], (1, 0))  # the uncommitted "wip"
+        self.assertEqual(head.lines["src/scratch.txt"], (3, 0))
+        self.assertIsNone(head.lines["src/blob.bin"])
+        branch = t.Status.load(self.dir, branch_mode=True)
+        self.assertEqual(branch.lines["src/new.py"], (1, 0))   # committed on the branch
+        self.assertEqual(branch.lines["src/old.py"], (0, 1))
+        sub = t.Status.load(os.path.join(self.dir, "src"), branch_mode=True)
+        self.assertEqual(sub.lines["a.py"], (1, 0))
+
+    def test_numstat_renames(self):
+        subprocess.run(["git", "mv", "src/new.py", "src/newer.py"], cwd=self.dir, check=True)
+        with open(os.path.join(self.dir, "src", "newer.py"), "a") as f:
+            f.write("more\n")
+        st = t.Status.load(self.dir, branch_mode=True)
+        self.assertEqual(st.lines.get("src/newer.py"), (2, 0))
+
     def test_subfolder_paths(self):
         st = t.Status.load(os.path.join(self.dir, "src"), branch_mode=True)
         self.assertEqual(set(st.files), {"a.py", "new.py", "old.py"})

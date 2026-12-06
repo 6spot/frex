@@ -136,6 +136,49 @@ def branch_changes(root, base):
     return files, mb, None
 
 
+def numstat(root, rev):
+    """Lines added and removed per file since `rev`: {repo path: (added, removed)},
+    or None for a binary file."""
+    out = git(root, "diff", "--numstat", "-z", "-M", "--no-ext-diff", rev, "--")
+    stats = {}
+    if not out:
+        return stats
+    fields = out.split("\0")
+    i = 0
+    while i < len(fields):
+        head = fields[i]
+        i += 1
+        parts = head.split("\t")
+        if len(parts) < 3:
+            continue
+        path = parts[2]
+        if not path:  # a rename: the old name, then the new one
+            path, i = fields[i + 1] if i + 1 < len(fields) else "", i + 2
+        if parts[0] == "-":
+            stats[path] = None
+        else:
+            try:
+                stats[path] = (int(parts[0]), int(parts[1]))
+            except ValueError:
+                continue
+    return stats
+
+
+def count_lines(path, limit=1 << 20):
+    """(lines, 0) for an untracked text file, None if binary or too large."""
+    try:
+        if os.path.getsize(path) > limit:
+            return None
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return None
+    if b"\0" in data[:8192]:
+        return None
+    n = data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
+    return n, 0
+
+
 class Status:
     """One snapshot of `git status` for a repository."""
 
@@ -147,6 +190,7 @@ class Status:
         self.base = None           # branch mode: the branch compared with
         self.merge_base = None     # ... and the commit compared with
         self.base_error = None     # branch mode asked for but impossible: why
+        self.lines = {}            # rel path -> (added, removed), or None if binary
         self.dirty = set()         # dirs containing non-ignored changes
         for rel, (kind, _) in list(self.files.items()) + list(self.dirs.items()):
             if kind == IGNORED:
@@ -204,6 +248,14 @@ class Status:
         if mb:
             st.base, st.merge_base = base, mb
         st.base_error = error
+        rev = mb or ("HEAD" if git(root, "rev-parse", "--verify", "-q", "HEAD") is not None else None)
+        stats = numstat(root, rev) if rev else {}
+        for path, stat in stats.items():
+            if path.startswith(prefix) and path[len(prefix):] in files:
+                st.lines[path[len(prefix):]] = stat
+        for rel, (kind, _) in files.items():
+            if kind == UNVERSIONED:
+                st.lines[rel] = count_lines(os.path.join(root, rel))
         return st
 
     def of(self, rel, is_dir):
@@ -662,6 +714,7 @@ class App:
         self.scr = scr
         self.tree = Tree(root)
         self.tree.show_ignored = load_settings().get("show_ignored", True)
+        self.line_counts = load_settings().get("line_counts", True)
         self.viewer = Viewer(follow)
         self.rows = []
         self.sel = 0
@@ -1045,6 +1098,10 @@ class App:
             self.say("changes only" if self.tree.changes_only else "all files")
         elif act == "branch":
             self.toggle_branch()
+        elif act == "line_counts":
+            self.line_counts = not self.line_counts
+            save_settings(line_counts=self.line_counts)
+            self.say("line counts shown" if self.line_counts else "line counts hidden")
         elif act == "ignored":
             self.tree.show_ignored = not self.tree.show_ignored
             save_settings(show_ignored=self.tree.show_ignored)  # next trees start the same way
@@ -1353,6 +1410,18 @@ class App:
                     self.exact_icon(y, len(lead), glyph, width - 3)
             x = len(lead) + len(glyph)
             self.put(y, x, name, attr, width - 3 - x)
+            stat = self.tree.status.lines.get(row.rel) if self.line_counts and not row.is_dir else None
+            if stat and (stat[0] or stat[1]):
+                plus = f"+{stat[0]}" if stat[0] else ""
+                minus = f"−{stat[1]}" if stat[1] else ""
+                text = (plus + " " + minus).strip()
+                sx = width - 4 - len(text)
+                if sx > x + len(name):  # only beside the name, never over it
+                    selected = attr & curses.A_REVERSE
+                    self.put(y, sx, plus, attr if selected else self.attr.get(DIFF_ADD, 0), len(plus))
+                    if minus:
+                        self.put(y, sx + len(text) - len(minus), minus,
+                                 attr if selected else self.attr.get(DIFF_DEL, 0), len(minus))
             if code:
                 self.put(y, width - 3, code, attr, 3)
 

@@ -40,6 +40,7 @@ TREE = [
     ("changes", "c", "changed files only"),
     ("branch", "b", "compare with main / with HEAD"),
     ("ignored", "i", "show / hide ignored files"),
+    ("line_counts", "n", "show / hide +/- line counts"),
     ("preview", "p", "inline preview"),
     ("preview_diff", "v", "preview: content / diff"),
     ("preview_down", "J", "scroll the preview down"),

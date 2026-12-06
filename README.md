@@ -90,7 +90,7 @@ Key names are a character (`a`, `G`, `/`, `?`), or `space`, `enter`, `tab`, `shi
 | magenta, bold | merge conflict |
 | olive | ignored |
 
-The git `XY` code is shown at the right edge too, so you don't depend on colour alone.
+The git `XY` code is shown at the right edge too, so you don't depend on colour alone. Next to it, changed files show how many lines were added and removed, `+12 −3`, against HEAD, or against `main` in branch mode. Untracked files count all their lines as added, and binary files show none. The counts only appear where the name fits beside them, and `n` hides or shows them (remembered).
 
 Files and folders get type icons, coloured by language, as in IntelliJ, and so do the finder results and the viewer's tabs. The icons are [Nerd Font](https://www.nerdfonts.com) glyphs. Rex draws them without a patched font, because Ghostty's core, which Rex uses, ships the symbols. In another terminal, or if you see empty boxes, install a Nerd Font or turn icons off with `icons = false` (or `FREX_ICONS=0`). File types live in `frex/icons.py`, and adding one is a single line.
 
@@ -107,6 +107,7 @@ Files and folders get type icons, coloured by language, as in IntelliJ, and so d
 | `c` | changes only (like IntelliJ's Commit view) |
 | `b` | compare with the base branch, `main`, instead of HEAD (below) |
 | `i` | show / hide ignored files (remembered for the next tree) |
+| `n` | show / hide the `+/−` line counts (remembered) |
 | `f` | follow the terminal's directory on/off |
 | `u` / `C` | move the root up / root at the selection |
 | `r`, `?`, `q` | refresh, help, quit |
