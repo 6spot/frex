@@ -137,7 +137,7 @@ def set_theme(bg=None, fg=None, light=None):
              quote=mix(bg, fg, 0.6), bar_fg=mix(bg, fg, 0.65), heading=mix(bg, fg, 1.12),
              add_bg=mix(bg, rgb("#5FB865"), 0.16), del_bg=mix(bg, rgb("#E06C75"), 0.16),
              hunk_bg=mix(bg, C["accent"], 0.10), find=mix(bg, rgb("#E2B93D"), 0.40 if light else 0.30),
-             sel=mix(bg, C["accent"], 0.30 if light else 0.38), caret_row=mix(bg, fg, 0.04))
+             sel=mix(bg, C["accent"], 0.30 if light else 0.38), caret_row=mix(bg, C["accent"], 0.16 if light else 0.24))
     SYNTAX = LIGHT_SYNTAX if light else DARK_SYNTAX
     DIM = St(fg=C["dim"])
     _sgr_cache.clear()
@@ -2766,7 +2766,10 @@ class App:
             idx = d.top + r
             line = lines[idx] if idx < total else None
             here = self.focused and line is not None and idx == d.cursor
-            bg = line.bg if line and line.bg else (C["caret_row"] if here else C["bg"])
+            if here:  # on a diff's tinted line too, so the highlight never disappears
+                bg = mix(line.bg, C["accent"], 0.24) if line.bg else C["caret_row"]
+            else:
+                bg = line.bg if line and line.bg else C["bg"]
             segs = []
             if gw > 2:
                 num = str(line.num) if line and line.num is not None else ""
