@@ -52,6 +52,31 @@ require("frex").setup{
 
 Set any key to `false` to leave it unbound. The actions are also in the command palette ("Toggle File Tree", "Go to File", "File Tree: Wider", "File Tree: Narrower"), and you can run them with `rex do frex_tree`, `frex_find`, `frex_tree_wider` and `frex_tree_narrower`.
 
+### Keys inside the tree and the viewer
+
+Those are Rex shortcuts. The keys *inside* the panes (`j`, `c`, `d` and the rest) live in `~/.config/frex/keys.conf` (or `$XDG_CONFIG_HOME/frex/keys.conf`), one action per line, in a `[tree]` and a `[viewer]` section:
+
+```ini
+[tree]
+changes = x            # one key
+down = j down ctrl+n   # several, separated by spaces
+preview = none         # unbound
+
+[viewer]
+close = x q cmd+w
+```
+
+A line replaces that action's default keys. Everything you don't mention keeps its defaults, and a key you give to one action is taken away from any other. Saved changes apply within a couple of seconds, no restart, and a mistake (an unknown action or key) shows up in the pane's status line. The `?` help and the tree's footer always show your current keys.
+
+To start from a file that lists every action with its default keys, all commented out:
+
+```sh
+mkdir -p ~/.config/frex
+python3 ~/.local/share/frex/frex/keys.py > ~/.config/frex/keys.conf   # or frex/keys.py in your checkout
+```
+
+Key names are a character (`a`, `G`, `/`, `?`), or `space`, `enter`, `tab`, `shift+tab`, `esc`, `backspace`, `delete`, `up`, `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdn`, `f1`–`f12` and `ctrl+<letter>`. The viewer also takes `alt+<key>` and `cmd+<key>`. Text after `#` is a comment, so `#` itself can't be bound. A few keys stay fixed: the editing keys (they're the usual editor shortcuts), `1`–`9` for viewer tabs, and `ctrl+p` in the tree, which is what Cmd+Shift+O sends, unless you give it to another action.
+
 ## The tree
 
 **Cmd+Shift+E** works like IntelliJ's Cmd+1. It opens the tree, focuses it if it's open elsewhere, and closes it if it's focused. The tree follows the directory of the terminal it was opened from. `cd` somewhere else and it re-roots at that git repository.
@@ -80,10 +105,23 @@ Files and folders get type icons, coloured by language, as in IntelliJ, and so d
 | `e` | edit the file in the viewer |
 | `p` | inline preview, `v` switches content/diff, `J`/`K` scroll |
 | `c` | changes only (like IntelliJ's Commit view) |
+| `b` | compare with the base branch, `main`, instead of HEAD (below) |
 | `i` | show / hide ignored files (remembered for the next tree) |
 | `f` | follow the terminal's directory on/off |
 | `u` / `C` | move the root up / root at the selection |
 | `r`, `?`, `q` | refresh, help, quit |
+
+### Compare with main
+
+`b` shows what a pull request from your branch would contain: every file that differs from where the branch left `main`, committed or not, plus untracked files. The colours and codes then describe the branch: `A` added, `M` modified, `D` deleted, `R` renamed. The header reads `vs main`, changed files only are shown (`c` brings back the whole tree, still coloured against `main`), and the preview's diff (`p`, then `v`) is the branch's diff. `b` again goes back to comparing with HEAD.
+
+The comparison point is the merge-base, as on GitHub, so commits that land on `main` after you branched don't show up. The base is the remote's default branch (`origin/HEAD`), else `main` or `master`. For anything else, say a `develop` workflow, set it per repository:
+
+```sh
+git config frex.base develop
+```
+
+On `main` itself the view shows just your uncommitted work. With no shared history (a shallow clone, say) the tree says so and stays on HEAD.
 
 ## Go to File
 

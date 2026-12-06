@@ -44,6 +44,7 @@ from collections import namedtuple
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import icons  # noqa: E402  (next to this file)
+import keys  # noqa: E402
 
 try:
     from pygments import lex
@@ -1673,24 +1674,6 @@ def parse_keys(buf):
 
 # ---------------------------------------------------------------- app
 
-HELP = [
-    ("j k  ↑ ↓  wheel", "scroll"),
-    ("space b  PgDn PgUp", "page down / up"),
-    ("g G", "top / bottom"),
-    ("← →", "scroll sideways"),
-    ("[ ]  tab  1–9  click", "switch tabs"),
-    ("x q  click ×", "close the tab"),
-    ("d", "diff against HEAD"),
-    ("m", "Markdown preview / source"),
-    ("w", "wrap long lines"),
-    ("/  n N", "find, next, previous"),
-    ("e  enter  click", "edit here (esc stops)"),
-    ("E", "edit in $EDITOR"),
-    ("o", "open in the default app"),
-    ("r", "reload"),
-    ("esc", "back to the file tree"),
-    ("Q", "close the viewer"),
-]
 
 # ⌘ and ⌃ both work for these; Rex passes ⌘S ⌘Z ⇧⌘Z on with frex's bindings.
 HELP_EDIT = [
@@ -1715,6 +1698,7 @@ HELP_EDIT = [
 class App:
     def __init__(self, sock, height=None):
         self.sock = sock
+        self.keys = keys.KeyMap("viewer")
         self.height = height
         self.fix_until = time.time() + FIX_WINDOW
         self.docs = []
@@ -2161,6 +2145,8 @@ class App:
 
     def run(self):
         self.term_on()
+        if self.keys.errors:
+            self.say(self.keys.errors[0])
         try:
             self.fix_height()
             while True:
@@ -2179,6 +2165,8 @@ class App:
                     self.dirty = True
                 if self.code.ready():
                     self.restart()
+                if self.keys.changed():
+                    self.say(self.keys.errors[0] if self.keys.errors else "keys.conf loaded")
                 if self.msg and time.time() - self.msg_at > 3:
                     self.msg = ""
                     self.dirty = True
@@ -2295,74 +2283,75 @@ class App:
         if d and d.editing and d.buffer_shown():
             return self.edit_key(d, ev)
         page = max(1, self.body_rows() - 2)
-        if ev in ("Q", "ctrl+c"):
+        act = self.keys.get("space" if ev == " " else ev)
+        if act == "quit":
             return self.request_quit()
-        elif ev == "esc":
+        elif act == "back":
             self.focus_tree()
-        elif ev in ("q", "x"):
+        elif act == "close":
             self.close()
-        elif ev in ("j", "down"):
+        elif act == "down":
             self.scroll(1)
-        elif ev in ("k", "up"):
+        elif act == "up":
             self.scroll(-1)
-        elif ev in (" ", "f", "pgdn"):
+        elif act == "page_down":
             self.scroll(page)
-        elif ev in ("b", "pgup"):
+        elif act == "page_up":
             self.scroll(-page)
-        elif ev == "ctrl+d":
+        elif act == "half_down":
             self.scroll(page // 2)
-        elif ev == "ctrl+u":
+        elif act == "half_up":
             self.scroll(-(page // 2))
-        elif ev in ("g", "home") and d:
+        elif act == "top" and d:
             d.top = 0
-        elif ev in ("G", "end"):
+        elif act == "bottom":
             self.scroll(1 << 30)
-        elif ev == "right" and d and not d.wrap:
+        elif act == "scroll_right" and d and not d.wrap:
             d.left += 8
-        elif ev == "left" and d:
+        elif act == "scroll_left" and d:
             d.left = max(0, d.left - 8)
-        elif ev in ("]", "tab", "l", "ctrl+pgdn") and self.docs:
+        elif act == "next_tab" and self.docs:
             self.cur = (self.cur + 1) % len(self.docs)
-        elif ev in ("[", "shift+tab", "h", "ctrl+pgup") and self.docs:
+        elif act == "prev_tab" and self.docs:
             self.cur = (self.cur - 1) % len(self.docs)
-        elif isinstance(ev, str) and len(ev) == 1 and ev in "123456789" and self.docs:
+        elif act is None and isinstance(ev, str) and len(ev) == 1 and ev in "123456789" and self.docs:
             self.cur = min(int(ev), len(self.docs)) - 1
-        elif ev == "d" and d:
+        elif act == "diff" and d:
             if not d.diff:
                 self.say("No changes against HEAD")
             else:
                 d.show_diff = not d.show_diff
                 d.reload()
-        elif ev == "m" and d:
+        elif act == "markdown" and d:
             if d.type == "markdown" and not d.ed:
                 d.raw = not d.raw
                 d.top = 0
-        elif ev == "w" and d and not d.buffer_shown():
+        elif act == "wrap" and d and not d.buffer_shown():
             d.wrap = not d.wrap
             d.left = 0
             self.say("Soft wrap on" if d.wrap else "Soft wrap off")
-        elif ev in ("e", "enter", "i"):
+        elif act == "edit":
             self.start_edit(d)
-        elif ev == "E":
+        elif act == "external_edit":
             self.external_edit()
         elif ev in ("cmd+s", "ctrl+s") and d and d.ed:
             self.save(d)
-        elif ev == "o" and d:
+        elif act == "open_app" and d:
             if self.rex("open", d.path):
                 self.say(f"Opening {d.name} in its default app")
-        elif ev == "r" and d:
+        elif act == "reload" and d:
             if d.ed and d.ed.dirty:
                 self.say("Not reloading: you have unsaved changes")
             else:
                 d.ed = None
                 d.reload()
-        elif ev in ("/", "ctrl+f", "cmd+f"):
+        elif act == "find":
             self.prompt = ""
-        elif ev == "n":
+        elif act == "find_next":
             self.find(1)
-        elif ev == "N":
+        elif act == "find_prev":
             self.find(-1)
-        elif ev in ("?", "f1"):
+        elif act == "help":
             self.help = True
         return None
 
@@ -2864,7 +2853,7 @@ class App:
     def draw_help(self, cols, rows):
         d = self.doc()
         editing = bool(d and d.editing and d.buffer_shown())
-        keys = HELP_EDIT if editing else HELP
+        keys = HELP_EDIT if editing else self.keys.help()
         kw = max(len(k) for k, _ in keys) + 2
         w = min(cols - 2, kw + max(len(v) for _, v in keys) + 4)
         h = min(rows - 2, len(keys) + 2)

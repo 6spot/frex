@@ -102,6 +102,100 @@ class Settings(unittest.TestCase):
         self.assertEqual(t.load_settings(), {})
 
 
+class Keys(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="frex-test-")
+        self.path = os.path.join(self.dir, "keys.conf")
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def keymap(self, pane, text):
+        with open(self.path, "w") as f:
+            f.write(text)
+        return t.keys.KeyMap(pane, self.path)
+
+    def test_defaults_without_a_file(self):
+        km = t.keys.KeyMap("tree", self.path)
+        self.assertEqual((km.get("c"), km.get("b"), km.get("down"), km.errors), ("changes", "branch", "down", []))
+
+    def test_override_steals_and_unbinds(self):
+        km = self.keymap("tree", "[tree]\nchanges = x  # comment\nbranch = c\npreview = none\n")
+        self.assertEqual((km.get("x"), km.get("c"), km.get("b"), km.get("p")), ("changes", "branch", None, None))
+        self.assertNotIn("p", " ".join(k for k, _ in km.help()).split())
+
+    def test_names_and_errors(self):
+        km = self.keymap("tree", "[tree]\ndown = ctrl+N shift+j\nup = cmd+k\nnope = q\n")
+        self.assertEqual((km.get("ctrl+n"), km.get("J")), ("down", "down"))
+        self.assertEqual(len(km.errors), 2)  # cmd+ is viewer-only, and no action 'nope'
+        km = self.keymap("viewer", "[viewer]\nclose = cmd+w\n")
+        self.assertEqual((km.get("cmd+w"), km.get("x"), km.errors), ("close", None, []))
+
+    def test_curses_names(self):
+        self.assertEqual([t.key_name(k) for k in (10, 32, 16, ord("G"), t.curses.KEY_NPAGE)],
+                         ["enter", "space", "ctrl+p", "G", "pgdn"])
+
+    def test_template_parses_to_defaults(self):
+        km = self.keymap("tree", "\n".join(l[2:] if l.startswith("# ") and "=" in l else l
+                                           for l in t.keys.template().splitlines()))
+        self.assertEqual(km.errors, [])
+        self.assertEqual(km.get("c"), "changes")
+
+
+@unittest.skipIf(shutil.which("git") is None, "needs git")
+class BranchMode(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="frex-test-")
+        d = self.dir
+
+        def g(*args):
+            subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args], cwd=d,
+                           check=True, capture_output=True)
+
+        def write(rel, text, mode="w"):
+            os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
+            with open(os.path.join(d, rel), mode) as f:
+                f.write(text)
+
+        g("init", "-q", "-b", "main")
+        for rel in ("src/a.py", "src/old.py", "docs/keep.md"):
+            write(rel, "x\n")
+        g("add", ".")
+        g("commit", "-qm", "init")
+        g("checkout", "-q", "-b", "feature")
+        write("src/new.py", "new\n")
+        g("rm", "-q", "src/old.py")
+        g("add", ".")
+        g("commit", "-qm", "feature")
+        g("checkout", "-q", "main")
+        write("docs/keep.md", "main moves on\n", "a")
+        g("commit", "-qam", "main")
+        g("checkout", "-q", "feature")
+        write("src/a.py", "wip\n", "a")
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_pull_request_view(self):
+        st = t.Status.load(self.dir, branch_mode=True)
+        self.assertEqual(st.base, "main")
+        self.assertEqual({p: xy for p, (_, xy) in st.files.items()},
+                         {"src/a.py": "M ", "src/new.py": "A ", "src/old.py": "D "})
+        self.assertEqual(set(t.Status.load(self.dir).files), {"src/a.py"})
+
+    def test_subfolder_paths(self):
+        st = t.Status.load(os.path.join(self.dir, "src"), branch_mode=True)
+        self.assertEqual(set(st.files), {"a.py", "new.py", "old.py"})
+
+    def test_base_from_git_config(self):
+        subprocess.run(["git", "config", "frex.base", "nope"], cwd=self.dir, check=True)
+        st = t.Status.load(self.dir, branch_mode=True)
+        self.assertIsNone(st.base)
+        self.assertIn("frex.base", st.base_error)
+        subprocess.run(["git", "config", "frex.base", "main"], cwd=self.dir, check=True)
+        self.assertEqual(t.Status.load(self.dir, branch_mode=True).base, "main")
+
+
 class Index(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="frex-test-")

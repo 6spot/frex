@@ -29,6 +29,7 @@ from urllib.parse import unquote, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import icons  # noqa: E402  (next to this file)
+import keys  # noqa: E402
 
 # ---------------------------------------------------------------- git status
 
@@ -98,6 +99,43 @@ def classify(xy):
     return MODIFIED
 
 
+def base_ref(root):
+    """The branch to compare with: git config frex.base, else the remote's
+    default branch, else main or master. (ref, None), or (None, why not)."""
+    def ok(ref):
+        return ref and git(root, "rev-parse", "--verify", "-q", ref + "^{commit}") is not None
+
+    chosen = (git(root, "config", "--get", "frex.base") or "").strip()
+    if chosen:
+        return (chosen, None) if ok(chosen) else (None, f"frex.base: no branch '{chosen}'")
+    head = (git(root, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD") or "").strip()
+    for ref in (head, "main", "master", "origin/main", "origin/master"):
+        if ok(ref):
+            return ref, None
+    return None, "no main or master branch; set one with git config frex.base"
+
+
+def branch_changes(root, base):
+    """Files changed since the branch left `base`, like a pull request, plus
+    uncommitted work: {repo path: xy}, the merge-base, or an error message."""
+    mb = (git(root, "merge-base", "HEAD", base) or "").strip()
+    if not mb:
+        return None, None, f"no common history with {base}"
+    out = git(root, "diff", "--name-status", "-z", "-M", "--no-ext-diff", mb, "--")
+    if out is None:
+        return None, None, f"can't diff against {base}"
+    files = {}
+    fields = out.split("\0")
+    i = 0
+    while i + 1 < len(fields):
+        code, i = fields[i][:1], i + 1
+        if code in "RC":
+            i += 1  # the old name; the new one follows
+        path, i = fields[i], i + 1
+        files[path] = {"A": "A ", "D": "D ", "R": "R ", "C": "A "}.get(code, "M ")
+    return files, mb, None
+
+
 class Status:
     """One snapshot of `git status` for a repository."""
 
@@ -106,6 +144,9 @@ class Status:
         self.dirs = dirs or {}     # untracked/ignored dir rel path -> (kind, xy)
         self.branch = branch
         self.is_repo = is_repo
+        self.base = None           # branch mode: the branch compared with
+        self.merge_base = None     # ... and the commit compared with
+        self.base_error = None     # branch mode asked for but impossible: why
         self.dirty = set()         # dirs containing non-ignored changes
         for rel, (kind, _) in list(self.files.items()) + list(self.dirs.items()):
             if kind == IGNORED:
@@ -115,11 +156,13 @@ class Status:
                 self.dirty.add("/".join(parts[:i]))
 
     @classmethod
-    def load(cls, root):
+    def load(cls, root, branch_mode=False):
         out = git(root, "status", "--porcelain=v1", "-z", "--ignored", "--untracked-files=normal")
         if out is None:
             return cls()
-        files, dirs = {}, {}
+        # git reports paths from the repository root; the tree may show a subfolder.
+        prefix = (git(root, "rev-parse", "--show-prefix") or "").strip()
+        entries = {}
         fields = out.split("\0")
         i = 0
         while i < len(fields):
@@ -130,16 +173,38 @@ class Status:
             xy, path = entry[:2], entry[3:]
             if xy[0] in "RC":
                 i += 1  # skip the rename source
-            kind = classify(xy)
+            entries[path] = xy
+        base = mb = error = None
+        if branch_mode:
+            base, error = base_ref(root)
+            changed = None
+            if base:
+                changed, mb, error = branch_changes(root, base)
+            if changed is not None:
+                # The branch's changes, plus what git status alone knows about:
+                # untracked, ignored, and conflicted files.
+                keep = {p: xy for p, xy in entries.items() if xy in ("??", "!!") or xy in CONFLICTS}
+                entries = {**changed, **keep}
+        files, dirs = {}, {}
+        for path, xy in entries.items():
+            if not path.startswith(prefix):
+                continue
+            path = path[len(prefix):]
+            if not path:
+                continue
             if path.endswith("/"):
-                dirs[path.rstrip("/")] = (kind, xy)
+                dirs[path.rstrip("/")] = (classify(xy), xy)
             else:
-                files[path] = (kind, xy)
+                files[path] = (classify(xy), xy)
         branch = (git(root, "branch", "--show-current") or "").strip()
         if not branch:
             sha = (git(root, "rev-parse", "--short", "HEAD") or "").strip()
             branch = f"({sha or 'no commits'})"
-        return cls(files, dirs, branch, True)
+        st = cls(files, dirs, branch, True)
+        if mb:
+            st.base, st.merge_base = base, mb
+        st.base_error = error
+        return st
 
     def of(self, rel, is_dir):
         """Status of a path: (kind, code) or (None, '')."""
@@ -180,6 +245,7 @@ class Tree:
         self.status = Status()
         self.show_ignored = True
         self.changes_only = False
+        self.branch_mode = False  # compare with the base branch instead of HEAD
 
     def set_root(self, root):
         self.root = os.path.realpath(root)
@@ -500,6 +566,8 @@ def diff_argv(tree, row):
     kind, _ = tree.status.of(row.rel, False)
     if kind == UNVERSIONED:
         return ["git", "diff", "--no-index", "--color=always", "--", "/dev/null", row.rel]
+    if tree.branch_mode and tree.status.merge_base:
+        return ["git", "diff", "--color=always", "-M", tree.status.merge_base, "--", row.rel]
     has_head = git(tree.root, "rev-parse", "--verify", "-q", "HEAD") is not None
     return ["git", "diff", "--color=always", *(["HEAD"] if has_head else ["--cached"]), "--", row.rel]
 
@@ -558,21 +626,27 @@ LEGEND = [
     (DELETED, "deleted"), (CONFLICT, "conflict"), (IGNORED, "ignored"),
     (DIRTY, "contains changes"),
 ]
-HELP = [
-    "j/k ↑/↓   move           g/G   top/bottom",
-    "/         go to file (fuzzy, by path; name:42 for a line)",
-    "l/→  h/←  open dir or move down / close dir or move up",
-    "enter     open file in the viewer pane",
-    "o/space   open in the viewer, stay in the tree",
-    "d         diff vs HEAD in the viewer",
-    "e         edit the file in the viewer",
-    "p         toggle inline preview   v  content/diff",
-    "J/K       scroll the preview",
-    "c         changes only    i  show/hide ignored",
-    "f         follow the terminal's directory",
-    "u         root up a level  C  root at selection",
-    "r         refresh          q  quit",
-]
+
+
+CURSES_NAMES = {
+    10: "enter", 13: "enter", curses.KEY_ENTER: "enter", 32: "space", 9: "tab",
+    curses.KEY_BTAB: "shift+tab", 27: "esc", 127: "backspace", 8: "backspace",
+    curses.KEY_BACKSPACE: "backspace", curses.KEY_DC: "delete", curses.KEY_UP: "up",
+    curses.KEY_DOWN: "down", curses.KEY_LEFT: "left", curses.KEY_RIGHT: "right",
+    curses.KEY_HOME: "home", curses.KEY_END: "end", curses.KEY_PPAGE: "pgup",
+    curses.KEY_NPAGE: "pgdn", **{curses.KEY_F0 + n: f"f{n}" for n in range(1, 13)},
+}
+
+
+def key_name(key):
+    """A curses key code as keys.conf names it."""
+    if key in CURSES_NAMES:
+        return CURSES_NAMES[key]
+    if 1 <= key <= 26:
+        return "ctrl+" + chr(key + 96)
+    if 32 < key < 127:
+        return chr(key)
+    return None
 
 
 class App:
@@ -589,8 +663,9 @@ class App:
         self.preview_scroll = 0
         self.preview_cache = (None, None, [])
         self.help = False
-        self.msg = ""
-        self.msg_at = 0
+        self.keys = keys.KeyMap("tree")
+        self.msg = self.keys.errors[0] if self.keys.errors else ""
+        self.msg_at = time.time()
         self.last_click = (None, 0)
         self.show_icons = icons.enabled()
         self.finder = None     # the Go to File prompt while it's open
@@ -612,8 +687,8 @@ class App:
 
     def status_loop(self):
         while True:
-            root = self.tree.root
-            self.status_q.put((root, Status.load(root)))
+            root, mode = self.tree.root, self.tree.branch_mode
+            self.status_q.put((root, mode, Status.load(root, mode)))
             self.status_wake.wait(STATUS_INTERVAL)
             self.status_wake.clear()
 
@@ -778,6 +853,18 @@ class App:
     def show_diff(self, row):
         self.send_to_viewer(row, mode="diff")
 
+    def toggle_branch(self):
+        """Compare with the base branch (what a pull request would contain), or
+        back with HEAD. Turning it on also shows changed files only."""
+        self.tree.branch_mode = not self.tree.branch_mode
+        if self.tree.branch_mode:
+            self.tree.changes_only = True
+            self.say("comparing with the base branch")
+        else:
+            self.say("comparing with HEAD")
+        self.preview_cache = (None, None, [])
+        self.refresh_status()
+
     # -- main loop ---------------------------------------------------------
 
     def run(self):
@@ -800,6 +887,7 @@ class App:
         state = {"root": self.tree.root, "expanded": sorted(self.tree.expanded),
                  "sel": row.rel if row else None, "following": self.following,
                  "changes_only": self.tree.changes_only, "show_ignored": self.tree.show_ignored,
+                 "branch_mode": self.tree.branch_mode,
                  "preview": self.preview, "preview_diff": self.preview_diff}
         fd, path = tempfile.mkstemp(prefix="frex-tree-", suffix=".json")
         with os.fdopen(fd, "w") as f:
@@ -814,6 +902,7 @@ class App:
         self.tree.expanded = set(state.get("expanded", [""])) | {""}
         self.following = state.get("following", self.following)
         self.tree.changes_only = state.get("changes_only", False)
+        self.tree.branch_mode = state.get("branch_mode", False)
         self.tree.show_ignored = state.get("show_ignored", True)
         self.preview = state.get("preview", False)
         self.preview_diff = state.get("preview_diff", False)
@@ -822,6 +911,8 @@ class App:
     def poll(self):
         if self.code.ready():
             self.restart()
+        if self.keys.changed():
+            self.say(self.keys.errors[0] if self.keys.errors else "keys.conf loaded")
         while True:
             try:
                 root, files = self.files_q.get_nowait()
@@ -834,10 +925,12 @@ class App:
                 self.update_finder()
         while True:
             try:
-                root, status = self.status_q.get_nowait()
+                root, mode, status = self.status_q.get_nowait()
             except queue.Empty:
                 break
-            if root == self.tree.root:
+            if root == self.tree.root and mode == self.tree.branch_mode:
+                if mode and status.base_error and not self.tree.status.base_error:
+                    self.say(status.base_error)
                 self.tree.status = status
                 self.tree.cache.clear()
                 self.rebuild()
@@ -863,89 +956,96 @@ class App:
             return self.handle_finder(key)
         row = self.current()
         n = len(self.rows)
-        if key in (ord("/"), 16):  # / or Ctrl+P (what Cmd+Shift+O sends)
+        if key == curses.KEY_MOUSE:
+            self.mouse()
+            return None
+        name = key_name(key)
+        act = self.keys.get(name)
+        if act is None and name == "ctrl+p":
+            act = "find"  # what Cmd+Shift+O sends; keep it working unless rebound
+        if act == "find":
             self.open_finder()
-        elif key == ord("q"):
+        elif act == "quit":
             return False
-        elif key in (ord("j"), curses.KEY_DOWN):
+        elif act == "down":
             self.sel = min(n - 1, self.sel + 1)
-        elif key in (ord("k"), curses.KEY_UP):
+        elif act == "up":
             self.sel = max(0, self.sel - 1)
-        elif key in (curses.KEY_NPAGE, 4):
+        elif act == "page_down":
             self.sel = min(n - 1, self.sel + self.tree_height() // 2)
-        elif key in (curses.KEY_PPAGE, 21):
+        elif act == "page_up":
             self.sel = max(0, self.sel - self.tree_height() // 2)
-        elif key in (ord("g"), curses.KEY_HOME):
+        elif act == "top":
             self.sel = 0
-        elif key in (ord("G"), curses.KEY_END):
+        elif act == "bottom":
             self.sel = n - 1
-        elif key in (ord("l"), curses.KEY_RIGHT) and row:
+        elif act == "expand" and row:
             # Like IntelliJ: expand a closed folder, otherwise move down. Holding
             # the key walks down the tree, opening every folder on the way.
             if row.is_dir and not self.tree.is_open(row.rel):
                 self.toggle(row, True)
             else:
                 self.sel = min(n - 1, self.sel + 1)
-        elif key in (ord("h"), curses.KEY_LEFT) and row:
+        elif act == "collapse" and row:
             # The mirror: collapse an open folder, otherwise move up. Holding it
             # walks up the tree, closing every folder on the way.
             if row.is_dir and self.tree.is_open(row.rel):
                 self.toggle(row, False)
             else:
                 self.sel = max(0, self.sel - 1)
-        elif key in (10, 13, curses.KEY_ENTER) and row:
+        elif act == "open" and row:
             self.activate(row)
-        elif key in (ord("o"), ord(" ")) and row and not row.is_dir:
+        elif act == "peek" and row and not row.is_dir:
             self.open_file(row, focus=False)
-        elif key == ord("e") and row:
+        elif act == "edit" and row:
             self.edit_file(row)
-        elif key == ord("d") and row:
+        elif act == "diff" and row:
             self.show_diff(row)
-        elif key == ord("p"):
+        elif act == "preview":
             self.preview = not self.preview
-        elif key == ord("v"):
+        elif act == "preview_diff":
             self.preview_diff = not self.preview_diff
             self.preview_cache = (None, None, [])
-        elif key == ord("J"):
+        elif act == "preview_down":
             self.preview_scroll += 5
-        elif key == ord("K"):
+        elif act == "preview_up":
             self.preview_scroll = max(0, self.preview_scroll - 5)
-        elif key == ord("c"):
+        elif act == "changes":
             self.tree.changes_only = not self.tree.changes_only
             self.rebuild()
             self.say("changes only" if self.tree.changes_only else "all files")
-        elif key == ord("i"):
+        elif act == "branch":
+            self.toggle_branch()
+        elif act == "ignored":
             self.tree.show_ignored = not self.tree.show_ignored
             save_settings(show_ignored=self.tree.show_ignored)  # next trees start the same way
             self.rebuild()
             self.say("ignored shown" if self.tree.show_ignored else "ignored hidden")
-        elif key == ord("f"):
+        elif act == "follow":
             if not self.follow:
                 self.say("not started with --follow")
             else:
                 self.following = not self.following
                 self.say("following terminal" if self.following else "not following")
-        elif key == ord("u"):
+        elif act == "root_up":
             self.following = False
             old = self.tree.root
             self.tree.set_root(os.path.dirname(old))
             self.tree.reveal(self.tree.rel(old))
             self.refresh_status()
             self.rebuild(keep=self.tree.rel(old))
-        elif key == ord("C") and row and row.is_dir:
+        elif act == "root_here" and row and row.is_dir:
             self.following = False
             self.tree.set_root(row.path)
             self.sel = 0
             self.refresh_status()
             self.rebuild()
-        elif key == ord("r"):
+        elif act == "refresh":
             self.tree.cache.clear()
             self.refresh_status()
             self.say("refreshing")
-        elif key == ord("?"):
+        elif act == "help":
             self.help = True
-        elif key == curses.KEY_MOUSE:
-            self.mouse()
         cur = self.current()
         if (cur.rel if cur else None) != (row.rel if row else None):
             self.preview_scroll = 0
@@ -1180,6 +1280,10 @@ class App:
                     t = f" {sym}{n}"
                     self.put(0, x, t, self.attr.get(kind, 0), width - x)
                     x += len(t)
+        if self.tree.branch_mode and st.base:
+            t = " vs " + st.base.split("/", 1)[-1] if st.base.startswith("origin/") else " vs " + st.base
+            self.put(0, x, t, self.attr.get(HEAD, 0) | curses.A_BOLD, width - x)
+            x += len(t)
         flags = ("◉" if self.following else "") + (" Δ" if self.tree.changes_only else "")
         if flags:
             self.put(0, max(x + 1, width - len(flags) - 1), flags, self.attr.get(DIM, 0))
@@ -1192,7 +1296,11 @@ class App:
             self.top = self.sel - hgt + 1
         st = self.tree.status
         if not self.rows:
-            self.put(1, 1, "no changes" if self.tree.changes_only else "(empty)", self.attr.get(DIM, 0), width - 1)
+            empty = "(empty)"
+            if self.tree.changes_only:
+                st = self.tree.status
+                empty = f"no changes against {st.base}" if self.tree.branch_mode and st.base else "no changes"
+            self.put(1, 1, empty, self.attr.get(DIM, 0), width - 1)
         for y, row in enumerate(self.rows[self.top:self.top + hgt], start=1):
             kind, code = st.of(row.rel, row.is_dir)
             attr = self.attr.get(kind, 0) if kind is not None else 0
@@ -1281,15 +1389,27 @@ class App:
         if self.msg and time.time() - self.msg_at < 3:
             self.put(h - 1, 1, self.msg, curses.A_BOLD, width - 2)
             return
-        hint = "↵ open  / find  p preview  d diff  e edit  ? help"
-        if width < len(hint) + 2:
-            hint = "? help"
+        def first(action):
+            names = self.keys.keys.get(action) or []
+            return {"enter": "↵", "space": "␣"}.get(names[0], names[0]) if names else None
+
+        parts = [f"{k} {label}" for k, label in
+                 ((first(a), label) for a, label in (("open", "open"), ("find", "find"), ("branch", "vs main"),
+                                                     ("diff", "diff"), ("edit", "edit"), ("help", "help")))
+                 if k]
+        hint = "  ".join(parts)
+        while parts and width < len(hint) + 2:  # drop from the front; help stays
+            parts.pop(0)
+            hint = "  ".join(parts)
         self.put(h - 1, 1, hint, self.attr.get(DIM, 0), width - 2)
 
     def draw_help(self):
         h, w = self.scr.getmaxyx()
-        lines = HELP + [""] + ["colours:"]
-        bw = min(w - 2, max(len(s) for s in HELP) + 4)
+        rows = self.keys.help()
+        kw = max(len(k) for k, _ in rows) + 2
+        keyhelp = [k.ljust(kw) + what for k, what in rows]
+        lines = keyhelp + [""] + ["colours:"]
+        bw = min(w - 2, max(len(s) for s in keyhelp) + 4)
         bh = min(h - 2, len(lines) + len(LEGEND) + 2)
         y0, x0 = max(0, (h - bh) // 2), max(0, (w - bw) // 2)
         for y in range(bh):
