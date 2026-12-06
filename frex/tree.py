@@ -27,6 +27,9 @@ import threading
 import time
 from urllib.parse import unquote, urlparse
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import icons  # noqa: E402  (next to this file)
+
 # ---------------------------------------------------------------- git status
 
 ADDED, MODIFIED, RENAMED, UNVERSIONED, IGNORED, CONFLICT, DELETED, DIRTY = range(8)
@@ -399,6 +402,8 @@ class Viewer:
         err = "nowhere to place the viewer"
         for opts, extra in places:
             env = ["--env", "FREX_KEYLOG"] if os.environ.get("FREX_KEYLOG") else []  # debugging
+            if not icons.enabled():
+                env += ["--env", "FREX_ICONS=0"]
             r = subprocess.run([self.bin, "run", "--json", "--focus=false", "--label", self.LABEL,
                                 *env, *opts, "--", *cmd, *extra], capture_output=True)
             if r.returncode == 0:
@@ -555,6 +560,7 @@ class App:
         self.msg = ""
         self.msg_at = 0
         self.last_click = (None, 0)
+        self.show_icons = icons.enabled()
         self.finder = None     # the Go to File prompt while it's open
         self.files = (None, 0.0, [])  # (root, when, relative paths) for it
         self.files_q = queue.Queue()
@@ -606,6 +612,23 @@ class App:
             self.attr[n] = curses.color_pair(n)
         self.attr[DIM] |= curses.A_DIM if not rich else 0
         self.attr[CONFLICT] |= curses.A_BOLD
+        self.rich = rich
+        self.icon_pairs = {}
+
+    def icon(self, name, is_dir=False, is_open=False):
+        """(glyph + space, attr) for a row, or ("", 0) with icons off."""
+        if not self.show_icons:
+            return "", 0
+        glyph, rgb = icons.icon_for(name, is_dir, is_open)
+        if not self.rich:
+            return glyph + " ", 0
+        color = icons.xterm256(rgb)
+        pair = self.icon_pairs.get(color)
+        if pair is None and len(self.icon_pairs) < 60:
+            n = 40 + len(self.icon_pairs)
+            curses.init_pair(n, color, -1)
+            pair = self.icon_pairs[color] = curses.color_pair(n)
+        return glyph + " ", pair or 0
 
     # -- helpers -----------------------------------------------------------
 
@@ -1054,6 +1077,10 @@ class App:
             cut = path.rfind("/") + 1
             hits = set(pos)
             x = 1
+            glyph, gattr = self.icon(path[cut:])
+            if glyph:
+                self.put(y, x, glyph, (gattr or color) | rev, 2)
+                x += 2
             # file name, then its directory, dimmed; matched letters bold and underlined
             for start, text, base in ((cut, path[cut:], color), (0, path[:cut].rstrip("/"), dim)):
                 for k, ch in enumerate(text):
@@ -1104,9 +1131,18 @@ class App:
                 attr |= curses.A_REVERSE
                 self.put(y, 0, " " * width, curses.A_REVERSE, width)
             indent = "  " * row.depth
-            arrow = ("▾ " if self.tree.is_open(row.rel) else "▸ ") if row.is_dir else "  "
-            name = os.path.basename(row.rel) + ("/" if row.is_dir else "")
-            self.put(y, 0, f" {indent}{arrow}{name}", attr, width - 3)
+            is_open = row.is_dir and self.tree.is_open(row.rel)
+            arrow = ("▾ " if is_open else "▸ ") if row.is_dir else "  "
+            base = os.path.basename(row.rel)
+            name = base + ("/" if row.is_dir and not self.show_icons else "")
+            lead = f" {indent}{arrow}"
+            self.put(y, 0, lead, attr, width - 3)
+            glyph, gattr = self.icon(base, row.is_dir, is_open)
+            if glyph:
+                sel_rev = attr & curses.A_REVERSE
+                self.put(y, len(lead), glyph, (gattr or attr) | sel_rev, width - 3 - len(lead))
+            x = len(lead) + len(glyph)
+            self.put(y, x, name, attr, width - 3 - x)
             if code:
                 self.put(y, width - 3, code, attr, 3)
 

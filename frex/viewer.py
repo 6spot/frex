@@ -42,6 +42,9 @@ import tty
 import unicodedata
 from collections import namedtuple
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import icons  # noqa: E402  (next to this file)
+
 try:
     from pygments import lex
     from pygments.lexers import get_lexer_by_name, get_lexer_for_filename
@@ -2609,10 +2612,12 @@ class App:
         self.tab_hits = []
         if not self.docs:
             return self.row(0, [("  Viewer", St(fg=C["bar_fg"], bg=bar))], bar, cols)
-        labels = []
+        labels, glyphs = [], []
+        show_icons = icons.enabled()
         for i, d in enumerate(self.docs):
             name = ("Δ " if d.show_diff else "") + d.name + (" ●" if d.ed and d.ed.dirty else "")
-            labels.append(f"  {name}  ")
+            glyphs.append(icons.icon_for(d.name) if show_icons else None)
+            labels.append(f"  {glyphs[-1][0] + ' ' if show_icons else ''}{name}  ")
         widths = [strw(l) + 2 for l in labels]  # + "× "
         start = 0
         while start < self.cur and sum(widths[start:self.cur + 1]) > cols - 4:
@@ -2627,7 +2632,12 @@ class App:
             fg = C.get(d.kind) or (C["heading"] if active else C["bar_fg"])
             bg = C["bg"] if active else bar
             st = St(fg=fg, bg=bg, bold=active, ul=C["accent"] if active else None)
-            segs.append((labels[i], st))
+            if glyphs[i]:  # the icon in its own colour, then the name
+                segs.append(("  ", st))
+                segs.append((glyphs[i][0], st._replace(fg=glyphs[i][1], bold=False)))
+                segs.append((labels[i][3:], st))
+            else:
+                segs.append((labels[i], st))
             segs.append(("×", St(fg=C["dim"], bg=bg, ul=st.ul)))
             segs.append((" ", St(bg=bg, ul=st.ul)))
             self.tab_hits.append((x, x + widths[i], i, x + strw(labels[i])))

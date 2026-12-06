@@ -14,6 +14,7 @@
 --   min_width     0.10, max_width 0.60
 --   narrower_key  "ctrl+cmd+left",  wider_key "ctrl+cmd+right"
 --   editor_keys   true              pass Cmd+S, Cmd+Z, Shift+Cmd+Z to the viewer
+--   icons         true              file type icons (Nerd Font glyphs)
 --   python        "python3"         the interpreter that runs the tree
 --   script        <root>/frex/tree.py
 -- Set a key to false to leave it unbound.
@@ -147,6 +148,9 @@ function M.setup(opts)
     local anchor = terminal_in(win, focused.block_id)
     local cwd = cwd_of(anchor or focused.block_id)
     local command = { python, script }
+    if opts.icons == false then  -- frex reads FREX_ICONS; env sets it for the tree
+      command = { "env", "FREX_ICONS=0", python, script }
+    end
     for _, a in ipairs(extra or {}) do command[#command + 1] = a end
     if anchor then
       command[#command + 1] = "--follow"

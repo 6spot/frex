@@ -56,6 +56,25 @@ class Fuzzy(unittest.TestCase):
         self.assertEqual(t.parse_query(" Day "), ("day", None))
 
 
+class Icons(unittest.TestCase):
+    def test_types_and_names(self):
+        icons = t.icons
+        self.assertEqual(icons.icon_for("main.py"), icons.EXT[".py"])
+        self.assertEqual(icons.icon_for("Dockerfile.dev"), icons.NAME["Dockerfile"])
+        self.assertEqual(icons.icon_for("BUILD"), icons.EXT[".bazel"])
+        self.assertEqual(icons.icon_for("whatever"), icons.DEFAULT)
+        self.assertEqual(icons.icon_for("src", is_dir=True, is_open=True), icons.FOLDER_OPEN)
+
+    def test_every_icon_is_one_cell(self):
+        for glyph, rgb in list(t.icons.EXT.values()) + list(t.icons.NAME.values()):
+            self.assertEqual(len(glyph), 1)
+            self.assertEqual(len(rgb), 3)
+
+    def test_256_colours(self):
+        self.assertEqual(t.icons.xterm256((0, 0, 0)), 16)
+        self.assertEqual(t.icons.xterm256((255, 255, 255)), 231)
+
+
 class Index(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="frex-test-")

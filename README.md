@@ -46,6 +46,7 @@ require("frex").setup{
   narrower_key = "ctrl+cmd+left", -- resize the tree, `step` (0.05) per press,
   wider_key = "ctrl+cmd+right",   --   between min_width (0.10) and max_width (0.60)
   editor_keys = true,             -- pass Cmd+S, Cmd+Z, Shift+Cmd+Z to the editor
+  icons = true,                   -- file type icons in the tree, finder and tabs
 }
 ```
 
@@ -65,6 +66,8 @@ Set any key to `false` to leave it unbound. The actions are also in the command 
 | olive | ignored |
 
 The git `XY` code is shown at the right edge too, so you don't depend on colour alone.
+
+Files and folders get type icons, coloured by language, as in IntelliJ, and so do the finder results and the viewer's tabs. The icons are [Nerd Font](https://www.nerdfonts.com) glyphs. Rex draws them without a patched font, because Ghostty's core, which Rex uses, ships the symbols. In another terminal, or if you see empty boxes, install a Nerd Font or turn icons off with `icons = false` (or `FREX_ICONS=0`). File types live in `frex/icons.py`, and adding one is a single line.
 
 | Key | Action |
 | --- | --- |
