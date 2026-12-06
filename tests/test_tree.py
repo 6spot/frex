@@ -302,7 +302,7 @@ class NarrowRows(unittest.TestCase):
             app.rebuild()
             app.draw_tree(30)
             self.assertEqual(app.scr.text(1), "   short.py                ??")
-            self.assertEqual(app.scr.text(2), "   WorkspaceRepositoryImp…  ??")
+            self.assertEqual(app.scr.text(2), "   WorkspaceRepositoryImp… ??")
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
