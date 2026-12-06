@@ -64,6 +64,8 @@ require("frex").setup{
 
 **Width.** The tree opens at `width` the first time. Resize it, by dragging the divider or with the wider/narrower keys, and frex remembers: the next tree opens as wide as you left the last one. The width is kept in `~/.local/state/frex/settings.json`. Delete `tree_width` there to go back to `width`.
 
+**Side.** The tree opens on the left. Move it to the right with Rex's Move Pane Right (⌥⇧⌘→) and the next tree opens on the right too, at the same width. Move it back to go back. The side is kept as `tree_side` in the same file.
+
 Set any key to `false` to leave it unbound. The actions are also in the command palette ("Toggle File Tree", "Go to File", "File Tree: Wider", "File Tree: Narrower"), and you can run them with `rex do frex_tree`, `frex_find`, `frex_tree_wider` and `frex_tree_narrower`.
 
 ### Keys inside the tree and the viewer

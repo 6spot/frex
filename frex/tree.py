@@ -589,7 +589,9 @@ class Viewer:
             pct = round(VIEWER_HEIGHT * 100)
             places.append((["-b", anchor, "--split", "above", "--ratio", str(pct)],
                            ["--height", str(VIEWER_HEIGHT)]))
-        places.append((["-b", self.me, "--split", "right", "--ratio", "70"], []))
+        # Otherwise beside the tree, on the side away from the tab's edge.
+        away = "left" if load_settings().get("tree_side") == "right" else "right"
+        places.append((["-b", self.me, "--split", away, "--ratio", "70"], []))
         err = "nowhere to place the viewer"
         for opts, extra in places:
             env = ["--env", "FREX_KEYLOG"] if os.environ.get("FREX_KEYLOG") else []  # debugging
@@ -702,24 +704,36 @@ class CodeWatch:
 
 # ---------------------------------------------------------------- width
 
-# Reads, and with r > 0 sets, the share of the tab the tree in block b takes.
+# Reads, and with r > 0 sets, the share of the tab the tree in block b takes,
+# on whichever side of its split it is (side: "left" or "right").
 TREE_WIDTH = """
 local me, want = rex.args.b, rex.args.r
 local function first(n) if n.block_id then return n.block_id end return first(n.split.before) end
 local function find(n)
   if not n or not n.split then return nil end
   local s = n.split
-  if s.direction == "horizontal" and s.before.block_id == me then return s end
-  return find(s.before) or find(s.after)
+  if s.direction == "horizontal" then
+    if s.before.block_id == me then return s, "left" end
+    if s.after.block_id == me then return s, "right" end
+  end
+  local f, side = find(s.before)
+  if f then return f, side end
+  return find(s.after)
 end
 for _, w in ipairs(rex.session.view{}.windows or {}) do
   for _, l in ipairs(w.layers or {}) do
-    local s = find(l.layout)
+    local s, side = find(l.layout)
     if s then
-      if want <= 0 or math.abs((s.ratio or 0) - want) < 0.02 then return { ratio = s.ratio } end
-      rex.session.resize_pane{ direction = "horizontal", before_block_id = me,
-                               after_block_id = first(s.after), ratio = want }
-      return { ratio = want, set = true }
+      local share = side == "left" and (s.ratio or 0) or 1 - (s.ratio or 0)
+      if want <= 0 or math.abs(share - want) < 0.02 then return { ratio = share, side = side } end
+      if side == "left" then
+        rex.session.resize_pane{ direction = "horizontal", before_block_id = me,
+                                 after_block_id = first(s.after), ratio = want }
+      else
+        rex.session.resize_pane{ direction = "horizontal", before_block_id = first(s.before),
+                                 after_block_id = me, ratio = 1 - want }
+      end
+      return { ratio = want, side = side, set = true }
     end
   end
 end
@@ -742,6 +756,7 @@ class Width:
         self.start = self.last_set = time.time()
         self.next_check = 0
         self.checks = 0
+        self.side = None
         self.resized_at = None
         # After a self-restart the first reading is just where the pane is,
         # not something you chose: only changes after it are saved.
@@ -751,9 +766,27 @@ class Width:
         try:
             r = subprocess.run([self.rex, "do", "-e", TREE_WIDTH, f"b={self.me}", f"r={ratio}", "--json"],
                                capture_output=True, text=True, timeout=3)
-            return json.loads(r.stdout) or {}
+            res = json.loads(r.stdout) or {}
         except (OSError, subprocess.TimeoutExpired, ValueError):
             return {}
+        return res if isinstance(res, dict) else {}
+
+    def read(self):
+        """The tree's share of the tab, or None when it just changed sides."""
+        res = self.call(0)
+        side = res.get("side")
+        if side in ("left", "right") and side != self.side:
+            moved = self.side is not None
+            self.side = side
+            # You moved the tree to the other side (Move Pane): the next one opens there.
+            if side != load_settings().get("tree_side", "left"):
+                save_settings(tree_side=side)
+            if moved:
+                # Moving swaps the panes and keeps the split, so the tree has the
+                # other pane's width now. It keeps its own.
+                self.call(self.want)
+                return None
+        return res.get("ratio")
 
     def resized(self):
         self.resized_at = time.time()
@@ -765,7 +798,7 @@ class Width:
         if self.fixing:
             if now >= self.next_check or self.resized_at:
                 self.resized_at, self.next_check = None, now + 1
-                ratio = self.call(0).get("ratio")
+                ratio = self.read()
                 if isinstance(ratio, (int, float)) and abs(ratio - self.want) >= 0.02:
                     if self.checks == 0 or abs(ratio - 0.5) < 0.03:
                         # The width it was opened at, or the app's 50/50 first draw: ours wins.
@@ -789,7 +822,7 @@ class Width:
         due = self.resized_at and now - self.resized_at > 0.8  # you're done dragging
         if due or now >= self.next_check:
             self.resized_at, self.next_check = None, now + 5
-            ratio = self.call(0).get("ratio")
+            ratio = self.read()
             if self.baseline and isinstance(ratio, (int, float)):
                 self.want, self.baseline = ratio, False
                 return

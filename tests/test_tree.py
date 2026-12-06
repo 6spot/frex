@@ -224,6 +224,7 @@ class Width(unittest.TestCase):
         self.old = os.environ.get("XDG_STATE_HOME")
         os.environ["XDG_STATE_HOME"] = self.dir
         self.pane = 0.5  # what the app laid out
+        self.side = "left"
 
     def tearDown(self):
         if self.old is None:
@@ -239,8 +240,8 @@ class Width(unittest.TestCase):
         def call(ratio):
             if ratio > 0 and abs(self.pane - ratio) >= 0.01:
                 self.pane = ratio
-                return {"ratio": ratio, "set": True}
-            return {"ratio": self.pane}
+                return {"ratio": ratio, "side": self.side, "set": True}
+            return {"ratio": self.pane, "side": self.side}
         w.call = call
         return w
 
@@ -256,6 +257,22 @@ class Width(unittest.TestCase):
         w.resized_at -= 1
         w.tick()
         self.assertEqual(t.load_settings()["tree_width"], 0.33)
+
+    def test_moving_to_the_right_is_remembered_and_keeps_the_width(self):
+        w = self.keeper(0.2, fixing=False)
+        self.pane = 0.2
+        w.tick()                           # baseline: left, 20%
+        self.pane, self.side = 0.8, "right"  # Move Pane swaps, the split keeps its ratio
+        w.next_check = 0
+        w.tick()
+        self.assertEqual(self.pane, 0.2)   # the tree keeps its own width
+        settings = t.load_settings()
+        self.assertEqual(settings["tree_side"], "right")
+        self.assertNotEqual(settings.get("tree_width"), 0.8)
+        self.side = "left"                 # and back
+        w.next_check = 0
+        w.tick()
+        self.assertEqual(t.load_settings()["tree_side"], "left")
 
     def test_a_resize_while_starting_wins(self):
         w = self.keeper(0.178)

@@ -20,7 +20,8 @@
 --   script        <root>/frex/tree.py
 -- Set a key to false to leave it unbound.
 --
--- The frex_tree action opens a tree pane on the left of the current tab,
+-- The frex_tree action opens a tree pane on the left of the current tab (or
+-- the right, if you moved the last one there with Move Pane),
 -- focuses it if it is open but not focused, and closes it if it is focused.
 -- The tree follows the directory of the terminal it was opened from.
 
@@ -95,12 +96,27 @@ local function cwd_of(block_id)
   return os.getenv("HOME")
 end
 
--- The split whose left side is the tree, found in the tab's layout.
+-- The split with the tree on one side, found in the tab's layout, and which side.
 local function tree_split(node, tree)
   if not node or not node.split then return nil end
   local s = node.split
-  if s.direction == "horizontal" and s.before and s.before.block_id == tree then return s end
-  return tree_split(s.before, tree) or tree_split(s.after, tree)
+  if s.direction == "horizontal" then
+    if s.before and s.before.block_id == tree then return s, "left" end
+    if s.after and s.after.block_id == tree then return s, "right" end
+  end
+  local f, side = tree_split(s.before, tree)
+  if f then return f, side end
+  return tree_split(s.after, tree)
+end
+
+-- The side the last tree was on: the tree saves it when you move it (Move Pane).
+local function saved_side()
+  local base = os.getenv("XDG_STATE_HOME") or ((os.getenv("HOME") or "") .. "/.local/state")
+  local f = io.open(base .. "/frex/settings.json", "r")
+  if not f then return "left" end
+  local text = f:read("*a") or ""
+  f:close()
+  return text:match('"tree_side"%s*:%s*"right"') and "right" or "left"
 end
 
 local function first_block(node)
@@ -117,15 +133,17 @@ local function resize_tree(ctx, delta, opts)
   for _, w in ipairs(view and view.windows or {}) do
     if w.window_id == focused.window_id then
       for _, layer in ipairs(w.layers or {}) do
-        local s = layer.kind == "tiled" and tree_split(layer.layout, tree)
+        local s, side
+        if layer.kind == "tiled" then s, side = tree_split(layer.layout, tree) end
         if s then
+          local share = side == "left" and (s.ratio or 0.25) or 1 - (s.ratio or 0.75)
           local ratio = math.max(opts.min_width or 0.10,
-                        math.min(opts.max_width or 0.60, (s.ratio or 0.25) + delta))
+                        math.min(opts.max_width or 0.60, share + delta))
           local _, err = rex.session.resize_pane{
             direction = "horizontal",
-            before_block_id = tree,
-            after_block_id = first_block(s.after),
-            ratio = ratio,
+            before_block_id = side == "left" and tree or first_block(s.before),
+            after_block_id = side == "left" and first_block(s.after) or tree,
+            ratio = side == "left" and ratio or 1 - ratio,
           }
           if err then error(err, 0) end
           return { ratio = ratio }
@@ -142,7 +160,8 @@ function M.setup(opts)
   assert(script, "frex.setup: can't find tree.py; pass script = \"/path/to/frex/tree.py\"")
   local python = opts.python or "python3"
 
-  -- A new tree on the left of the tab. With only frex panes left in the tab,
+  -- A new tree on the left of the tab, or the right if the last one was moved
+  -- there. With only frex panes left in the tab,
   -- it goes next to the viewer and follows nothing. `extra` adds arguments.
   local function open_tree(focused, extra)
     local win = focused.window_id
@@ -161,11 +180,13 @@ function M.setup(opts)
       command[#command + 1] = anchor
     end
     command[#command + 1] = cwd
+    local right = saved_side() == "right"
+    local width = opts.width or opts.ratio or 0.25
     local res, err = rex.session.new_split{
       anchor_id = layout_root(win, focused.block_id),
       direction = "horizontal",
-      side = "before",
-      ratio = opts.width or opts.ratio or 0.25,
+      side = right and "after" or "before",
+      ratio = right and 1 - width or width,
       focus = true,
       layout = {
         block = {
