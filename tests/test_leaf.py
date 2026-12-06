@@ -203,13 +203,13 @@ class LeafHandlersAndKeysTests(unittest.TestCase):
 
 class RexIconsTests(unittest.TestCase):
     def test_rex_style_icons_applied(self):
-        self.assertEqual(icons.icon_for("notes.md")[0], "\ueb1d")
-        self.assertEqual(icons.icon_for("private-key.pem")[0], "\ueb11")
-        self.assertEqual(icons.icon_for("app.jar")[0], "\ueb29")
-        self.assertEqual(icons.icon_for("arch.excalidraw")[0], "\uea73")
-        self.assertEqual(icons.icon_for("sheet.xlsx")[0], "\uebb7")
-        self.assertEqual(icons.icon_for("src", is_dir=True)[0], "\uea83")
-        self.assertEqual(icons.icon_for("src", is_dir=True, is_open=True)[0], "\ueaf7")
+        self.assertEqual(icons.icon_for("notes.md")[0], "\uf48a")
+        self.assertEqual(icons.icon_for("private-key.pem")[0], "\U000F1184")
+        self.assertEqual(icons.icon_for("app.jar")[0], "\U000F03D7")
+        self.assertEqual(icons.icon_for("arch.excalidraw")[0], "\U000F0F49")
+        self.assertEqual(icons.icon_for("sheet.xlsx")[0], "\U000F021B")
+        self.assertEqual(icons.icon_for("src", is_dir=True)[0], "\ue5ff")
+        self.assertEqual(icons.icon_for("src", is_dir=True, is_open=True)[0], "\ue5fe")
 
     def test_classic_style_opt_out(self):
         with mock.patch.dict(os.environ, {"FREX_ICON_STYLE": "classic"}):
