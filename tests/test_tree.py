@@ -268,6 +268,45 @@ class Width(unittest.TestCase):
         self.assertEqual(t.load_settings()["tree_width"], 0.3)
 
 
+class Screen:
+    """Just enough of a curses window to see what the tree draws."""
+
+    def __init__(self, h, w):
+        self.h, self.w, self.rows = h, w, [[" "] * w for _ in range(h)]
+
+    def getmaxyx(self):
+        return self.h, self.w
+
+    def addnstr(self, y, x, text, n, attr=0):
+        for i, c in enumerate(text[:n]):
+            if x + i < self.w:
+                self.rows[y][x + i] = c
+
+    def text(self, y):
+        return "".join(self.rows[y]).rstrip()
+
+
+@unittest.skipIf(shutil.which("git") is None, "needs git")
+class NarrowRows(unittest.TestCase):
+    def test_long_name_stops_before_the_code(self):
+        d = tempfile.mkdtemp(prefix="frex-test-")
+        try:
+            for name in ("WorkspaceRepositoryImplementation.java", "short.py"):
+                open(os.path.join(d, name), "w").close()
+            subprocess.run(["git", "init", "-q"], cwd=d, check=True)
+            app = t.App.__new__(t.App)
+            app.scr, app.tree = Screen(6, 30), t.Tree(d)
+            app.tree.status = t.Status.load(d)
+            app.finder, app.rows, app.sel, app.top, app.attr = None, [], 0, 0, {}
+            app.show_icons, app.line_counts, app.overlay, app.help = False, True, [], False
+            app.rebuild()
+            app.draw_tree(30)
+            self.assertEqual(app.scr.text(1), "   short.py                ??")
+            self.assertEqual(app.scr.text(2), "   WorkspaceRepositoryImp…  ??")
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
 class Reveal(unittest.TestCase):
     def test_reveal_opens_folders_and_selects(self):
         d = tempfile.mkdtemp(prefix="frex-test-")

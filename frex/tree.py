@@ -1564,6 +1564,11 @@ class App:
                 if not attr & curses.A_REVERSE:
                     self.exact_icon(y, len(lead), glyph, width - 3)
             x = len(lead) + len(glyph)
+            # A long name stops a column short of the git code and ends in …,
+            # rather than running into it ("Service.jaM").
+            room = width - (4 if code else 3) - x
+            if len(name) > room > 1:
+                name = name[:room - 1] + "…"
             self.put(y, x, name, attr, width - 3 - x)
             stat = self.tree.status.lines.get(row.rel) if self.line_counts and not row.is_dir else None
             if stat and (stat[0] or stat[1]):
