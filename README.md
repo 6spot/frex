@@ -160,6 +160,8 @@ The viewer opens above your terminal and is drawn like an editor, not like a ter
 
 While the viewer has focus, the current line is highlighted, in view mode too, so you can tell at a glance where your keys will go. The highlight disappears when focus moves to another pane: Rex tells the viewer when it gains and loses focus. `j`/`k` move the line, and `e` starts editing right on it. Switching tabs in the viewer selects that file in the tree and opens its folders, like IntelliJ's "Always Select Opened File". The tree's filters stay as you set them.
 
+**Tip: see which pane has focus.** With the tree, the viewer and an agent in one tab, it's easy to lose track of where your keys go. Rex can frame the focused pane: turn on **Highlight active pane edges** in Settings › Interface › Active Pane. Set **Animate active pane highlight** to *move*, and the frame slides to whichever pane you focus. **Inactive pane content opacity** dims the rest.
+
 | Key | Action |
 | --- | --- |
 | `j`/`k` | move the highlighted line |
