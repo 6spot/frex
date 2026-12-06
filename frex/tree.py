@@ -1081,7 +1081,7 @@ class App:
             x = 1
             glyph, gattr = self.icon(path[cut:])
             if glyph:
-                self.put(y, x, glyph, (gattr or color) | rev, 2)
+                self.put(y, x, glyph, (color | rev) if sel else (gattr or color), 2)
                 x += 2
             # file name, then its directory, dimmed; matched letters bold and underlined
             for start, text, base in ((cut, path[cut:], color), (0, path[:cut].rstrip("/"), dim)):
@@ -1141,8 +1141,10 @@ class App:
             self.put(y, 0, lead, attr, width - 3)
             glyph, gattr = self.icon(base, row.is_dir, is_open)
             if glyph:
-                sel_rev = attr & curses.A_REVERSE
-                self.put(y, len(lead), glyph, (gattr or attr) | sel_rev, width - 3 - len(lead))
+                # Selected: the icon takes the row's colours. Reversing its own
+                # colour would paint a block of it behind the glyph.
+                icon_attr = attr if attr & curses.A_REVERSE else (gattr or attr)
+                self.put(y, len(lead), glyph, icon_attr, width - 3 - len(lead))
             x = len(lead) + len(glyph)
             self.put(y, x, name, attr, width - 3 - x)
             if code:
