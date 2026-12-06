@@ -47,6 +47,9 @@ class ParseKeys(unittest.TestCase):
         self.assertEqual(v.parse_keys("\x1b[200~abc"), ([], "\x1b[200~abc"))
         self.assertEqual(v.parse_keys("\x1b[1;"), ([], "\x1b[1;"))
 
+    def test_focus_events(self):
+        self.assertEqual(keys("\x1b[Ij\x1b[O"), [("focus", True), "j", ("focus", False)])
+
     def test_terminal_replies_are_not_keys(self):
         self.assertEqual(keys("\x1b[?1u\x1b[?62;22c"), [])
         self.assertEqual(keys("\x1b[?997;2n"), [("scheme", True)])
@@ -204,6 +207,33 @@ class Editing(unittest.TestCase):
         with open(self.path) as f:
             self.assertEqual(f.readline(), "Xdef greet(name):\n")
         self.assertIsNone(self.doc.ed)  # saved from the view: back to the file
+
+    def test_cursor_line_moves_and_edits_there(self):
+        self.app.handle(("focus", True))
+        self.assertTrue(self.app.focused)
+        self.app.handle("j")
+        self.assertEqual(self.doc.cursor, 1)
+        self.app.handle("e")  # edit where the highlight is
+        self.assertEqual(self.doc.ed.row, 1)
+        self.doc.ed.move_to(0, 0)
+        self.app.handle("esc")  # and the highlight carries on from the caret
+        self.assertEqual(self.doc.cursor, 0)
+
+    def test_tab_switch_tells_the_tree(self):
+        sent = []
+        v.tell = lambda path, msg: sent.append((path, msg))
+        try:
+            other = os.path.join(self.dir, "other.py")
+            open(other, "w").close()
+            self.app.inbox.put({"op": "open", "path": other, "cwd": self.dir, "tree": "block:t"})
+            self.app.receive()
+            self.app.reveal_in_tree()
+            self.assertEqual(sent, [])  # the tree opened it: it knows
+            self.app.handle("[")
+            self.app.reveal_in_tree()
+            self.assertEqual(sent, [(v.tree_socket("block:t"), {"op": "reveal", "path": self.path})])
+        finally:
+            del v.tell
 
     def test_disk_change_while_editing(self):
         self.click(0, 1)

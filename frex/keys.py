@@ -54,8 +54,8 @@ TREE = [
 ]
 
 VIEWER = [
-    ("down", "j down", "scroll down"),
-    ("up", "k up", "scroll up"),
+    ("down", "j down", "line down"),
+    ("up", "k up", "line up"),
     ("page_down", "space f pgdn", "page down"),
     ("page_up", "b pgup", "page up"),
     ("half_down", "ctrl+d", "half a page down"),

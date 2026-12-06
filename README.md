@@ -156,11 +156,14 @@ Add `:42` to open at line 42: `Day.java:42`.
 
 The viewer opens above your terminal and is drawn like an editor, not like a terminal: a tab strip, a breadcrumb status bar, a scrollbar. It follows the Rex theme, light or dark, live. Code is highlighted in IntelliJ Light or Darcula colours. The gutter marks lines added (green), modified (blue) or deleted (red) since HEAD. Diffs show changed lines on tinted backgrounds. Markdown is rendered with headings, lists, task boxes, quotes, tables, highlighted code blocks and clickable links. Images are drawn inline with the kitty graphics protocol. PNG works anywhere. Other formats are converted with `sips` or Quick Look on macOS, or ImageMagick elsewhere.
 
+While the viewer has focus, the current line is highlighted, in view mode too, so you can tell at a glance where your keys will go. The highlight disappears when focus moves to another pane: Rex tells the viewer when it gains and loses focus. `j`/`k` move the line, and `e` starts editing right on it. Switching tabs in the viewer selects that file in the tree and opens its folders, like IntelliJ's "Always Select Opened File". The tree's filters stay as you set them.
+
 | Key | Action |
 | --- | --- |
-| `j`/`k`, `Space`/`b`, `g`/`G`, wheel | scroll |
+| `j`/`k` | move the highlighted line |
+| `Space`/`b`, `g`/`G`, wheel | scroll |
 | `←`/`→` | scroll sideways |
-| `[`/`]`, `Tab`, `1`–`9`, click a tab | switch tabs |
+| `[`/`]`, `Tab`, `1`–`9`, click a tab | switch tabs (the tree follows) |
 | `x`/`q`, click `×`, middle-click | close the tab |
 | `d` | diff against HEAD |
 | `m` | Markdown preview / source |

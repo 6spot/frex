@@ -673,6 +673,7 @@ class Doc:
         self.gfx_sent = False
         self.ed = None        # a Buffer while the file is being edited or has unsaved changes
         self.editing = False  # keys go to the editor
+        self.cursor = 0       # the highlighted line while viewing: a display row
         self.md_preview = False  # Markdown preview was on before editing started
         self.update(msg)
 
@@ -754,12 +755,12 @@ class Doc:
         ed.marks = self.edit_marks()
         ed.stale = 0
 
-    def source_row(self, width):
-        """The file line at the top of the view, to start editing there."""
+    def source_row(self, width, at=None):
+        """The file line at display row `at` (default: the top of the view)."""
         if self.type == "markdown" and not self.raw and not self.show_diff:
             return 0
         lines = self.lines(width)
-        for ln in reversed(lines[:self.top + 1]):
+        for ln in reversed(lines[:(self.top if at is None else at) + 1]):
             if ln.num:
                 return ln.num - 1
         return 0
@@ -1520,6 +1521,25 @@ def viewer_socket(block_id):
     return os.path.join(tempfile.gettempdir(), f"frex-{digest}.sock")
 
 
+def tree_socket(block_id):
+    """Where the tree in `block_id` listens. Must match tree.py."""
+    digest = hashlib.sha1(block_id.encode()).hexdigest()[:12]
+    return os.path.join(tempfile.gettempdir(), f"frex-tree-{digest}.sock")
+
+
+def tell(path, msg):
+    """Send one message to a socket, in the background; never blocks the UI."""
+    def send():
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c:
+                c.settimeout(1)
+                c.connect(path)
+                c.sendall((json.dumps(msg) + "\n").encode())
+        except OSError:
+            pass
+    threading.Thread(target=send, daemon=True).start()
+
+
 def serve(path, out, wake):
     try:
         os.unlink(path)
@@ -1650,6 +1670,9 @@ def parse_keys(buf):
             i = m.end()
             if re.match(r"\[\?[\d;]*c$", seq) or re.match(r"\[\?[\d;]*u$", seq):  # DA, kitty flags
                 continue
+            if seq in ("[I", "[O"):  # focus reporting: the pane gained or lost focus
+                events.append(("focus", seq == "[I"))
+                continue
             u = CSI_U.match(seq)
             if u:  # kitty keyboard protocol
                 code, mods = int(u.group(1)), int(u.group(2) or 1)
@@ -1710,6 +1733,9 @@ class App:
         self.fix_until = time.time() + FIX_WINDOW
         self.docs = []
         self.cur = 0
+        self.focused = False  # Rex reports focus changes (mode 1004), not the state up front
+        self.tree_block = None  # the tree that last sent us a file
+        self.revealed = None    # the path the tree was last told about
         self.inbox = queue.Queue()
         self.wake_r, self.wake_w = os.pipe()
         self.tab_hits = []
@@ -1748,7 +1774,7 @@ class App:
         tty.setraw(self.fd)
         # Alternate screen, no autowrap, mouse with drags, scheme reports,
         # bracketed paste, and kitty keys (flag 1: Esc and Cmd keys get CSI u).
-        self.write("\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[?2031h"
+        self.write("\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[?2031h\x1b[?1004h"
                    "\x1b[?2004h\x1b[>1u")
         self.out.flush()
         self.detect_theme()
@@ -1759,7 +1785,7 @@ class App:
 
     def term_off(self):
         try:
-            self.write("\x1b_Ga=d,d=A,q=2\x1b\\\x1b[0m\x1b[<u\x1b[?2004l\x1b[?2031l\x1b[?1006l\x1b[?1002l"
+            self.write("\x1b_Ga=d,d=A,q=2\x1b\\\x1b[0m\x1b[<u\x1b[?2004l\x1b[?2031l\x1b[?1004l\x1b[?1006l\x1b[?1002l"
                        "\x1b[?1000l\x1b[?7h\x1b[0 q\x1b[?25h\x1b[?1049l")
             self.out.flush()
             termios.tcsetattr(self.fd, termios.TCSADRAIN, self.saved)
@@ -1905,6 +1931,8 @@ class App:
                 msg = self.inbox.get_nowait()
             except queue.Empty:
                 return
+            if msg.get("tree"):
+                self.tree_block = msg["tree"]
             if msg.get("op") == "base":
                 self.set_base(msg)
                 continue
@@ -1919,6 +1947,7 @@ class App:
             else:
                 self.docs.append(Doc(msg))
                 self.cur = len(self.docs) - 1
+            self.revealed = path  # the tree chose this one: nothing to tell it
             line = msg.get("line")
             if line:  # Go to File with name:42
                 self.go_to_line(self.doc(), int(line))
@@ -1928,6 +1957,16 @@ class App:
                 self.rex("block", "focus", os.environ.get("REX_BLOCK", ""))
             if msg.get("op") == "edit":
                 self.start_edit(self.doc())
+
+    def reveal_in_tree(self):
+        """After a tab switch here, show the file in the tree too."""
+        d = self.doc()
+        path = d.path if d else None
+        if path == self.revealed:
+            return
+        self.revealed = path
+        if path and self.tree_block:
+            tell(tree_socket(self.tree_block), {"op": "reveal", "path": path})
 
     def set_base(self, msg):
         """The tree now compares with another revision: move open files under its root to it."""
@@ -2021,7 +2060,7 @@ class App:
         if d.ed is None:
             if d.type in ("image", "binary"):
                 return self.say("Can't edit this file here; press o to open it in its app")
-            row = d.source_row(self.geometry(d)[1])
+            row = d.source_row(self.geometry(d)[1], d.cursor)  # edit where the highlight is
             err = d.open_buffer()
             if err:
                 return self.say(err)
@@ -2041,6 +2080,8 @@ class App:
 
     def stop_edit(self, d):
         d.editing = False
+        if d.ed:
+            d.cursor = d.ed.row  # the view's highlight carries on from the caret
         if d.ed and not d.ed.dirty:  # back to the plain view of the file on disk
             d.ed = None
             d.reload()
@@ -2132,6 +2173,18 @@ class App:
             return len(d.ed.lines)
         return len(d.lines(self.geometry(d)[1]))
 
+    def move_cursor(self, n):
+        """Move the view's highlighted line, scrolling to keep it on screen."""
+        d = self.doc()
+        if not d:
+            return
+        total, h = self.total(d), self.body_rows()
+        d.cursor = max(0, min(d.cursor + n, total - 1))
+        if d.cursor < d.top:
+            d.top = d.cursor
+        elif d.cursor >= d.top + h:
+            d.top = d.cursor - h + 1
+
     def scroll(self, n):
         d = self.doc()
         if not d:
@@ -2149,9 +2202,10 @@ class App:
         q = self.query.lower()
         n = len(lines)
         for k in range(1, n + 1):
-            i = (d.top + k * step) % n
+            i = (d.cursor + k * step) % n
             if q in "".join(t for t, _ in lines[i].segs).lower():
                 d.top = max(0, min(i - 3, max(0, n - self.body_rows())))
+                d.cursor = i
                 return
         self.say(f"Not found: {self.query}")
 
@@ -2201,6 +2255,7 @@ class App:
                     self.dirty = True
                 if self.code.ready():
                     self.restart()
+                self.reveal_in_tree()
                 if self.keys.changed():
                     self.say(self.keys.errors[0] if self.keys.errors else "keys.conf loaded")
                 if self.msg and time.time() - self.msg_at > 3:
@@ -2237,8 +2292,9 @@ class App:
                 ed = {"text": d.ed.text() if d.ed.dirty else None, "row": d.ed.row, "col": d.ed.col,
                       "crlf": d.ed.crlf, "final_nl": d.ed.final_nl, "editing": d.editing}
             docs.append(dict(d.msg, op="open", focus=False, mode="diff" if d.show_diff else "view",
-                             top=d.top, raw=d.raw, wrap=d.wrap, ed=ed))
-        state = {"docs": docs, "cur": self.cur, "query": self.query, "inbox": inbox}
+                             top=d.top, raw=d.raw, wrap=d.wrap, ed=ed, cursor=d.cursor))
+        state = {"docs": docs, "cur": self.cur, "query": self.query, "inbox": inbox,
+                 "focused": self.focused, "tree_block": self.tree_block, "revealed": self.revealed}
         fd, path = tempfile.mkstemp(prefix="frex-viewer-", suffix=".json")
         with os.fdopen(fd, "w") as f:
             json.dump(state, f)
@@ -2256,6 +2312,7 @@ class App:
         for msg in state.get("docs", []):
             d = Doc(msg)
             d.top, d.raw, d.wrap = msg.get("top", 0), msg.get("raw", False), msg.get("wrap", False)
+            d.cursor = msg.get("cursor", d.top)
             st = msg.get("ed")
             if st and d.open_buffer() is None:
                 ed = d.ed
@@ -2268,6 +2325,9 @@ class App:
             self.docs.append(d)
         self.cur = min(state.get("cur", 0), max(0, len(self.docs) - 1))
         self.query = state.get("query", "")
+        self.focused = state.get("focused", False)
+        self.tree_block = state.get("tree_block")
+        self.revealed = state.get("revealed")
         for msg in state.get("inbox", []):
             self.inbox.put(msg)
 
@@ -2307,6 +2367,10 @@ class App:
             return self.handle_prompt(ev)
         d = self.doc()
         if isinstance(ev, tuple):
+            if ev[0] == "focus":
+                self.focused = ev[1]
+                self.dirty = True
+                return None
             if ev[0] == "mouse":
                 return self.mouse(*ev[1:])
             if ev[0] == "paste" and d and d.editing and d.buffer_shown():
@@ -2327,21 +2391,27 @@ class App:
         elif act == "close":
             self.close()
         elif act == "down":
-            self.scroll(1)
+            self.move_cursor(1)
         elif act == "up":
-            self.scroll(-1)
+            self.move_cursor(-1)
         elif act == "page_down":
             self.scroll(page)
+            self.move_cursor(page)
         elif act == "page_up":
             self.scroll(-page)
+            self.move_cursor(-page)
         elif act == "half_down":
             self.scroll(page // 2)
+            self.move_cursor(page // 2)
         elif act == "half_up":
             self.scroll(-(page // 2))
+            self.move_cursor(-(page // 2))
         elif act == "top" and d:
             d.top = 0
+            d.cursor = 0
         elif act == "bottom":
             self.scroll(1 << 30)
+            self.move_cursor(1 << 30)
         elif act == "scroll_right" and d and not d.wrap:
             d.left += 8
         elif act == "scroll_left" and d:
@@ -2680,6 +2750,8 @@ class App:
         lines = d.lines(tw)
         h = rows - 2
         d.top = max(0, min(d.top, max(0, len(lines) - h)))
+        # Scrolling (the wheel, say) takes the highlight along, so it stays on screen.
+        d.cursor = max(d.top, min(d.cursor, d.top + h - 1, len(lines) - 1))
         out = []
         numw = gw - 4
         q = self.query.lower()
@@ -2693,11 +2765,12 @@ class App:
         for r in range(h):
             idx = d.top + r
             line = lines[idx] if idx < total else None
-            bg = (line.bg if line and line.bg else C["bg"])
+            here = self.focused and line is not None and idx == d.cursor
+            bg = line.bg if line and line.bg else (C["caret_row"] if here else C["bg"])
             segs = []
             if gw > 2:
                 num = str(line.num) if line and line.num is not None else ""
-                segs.append((" " + num.rjust(numw) + " ", St(fg=C["gutter"])))
+                segs.append((" " + num.rjust(numw) + " ", St(fg=C["bar_fg"] if here else C["gutter"])))
                 mark = line.mark if line else None
                 if mark == "add":
                     segs.append(("▎", St(fg=C["mark_add"])))

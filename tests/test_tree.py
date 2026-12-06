@@ -218,6 +218,25 @@ class BranchMode(unittest.TestCase):
         self.assertEqual(t.Status.load(self.dir, branch_mode=True).base, "main")
 
 
+class Reveal(unittest.TestCase):
+    def test_reveal_opens_folders_and_selects(self):
+        d = tempfile.mkdtemp(prefix="frex-test-")
+        try:
+            os.makedirs(os.path.join(d, "src", "app"))
+            open(os.path.join(d, "src", "app", "main.py"), "w").close()
+            open(os.path.join(d, "top.txt"), "w").close()
+            app = t.App.__new__(t.App)  # no curses: just the tree logic
+            app.tree, app.finder, app.rows, app.sel = t.Tree(d), None, [], 0
+            app.rebuild()
+            self.assertEqual([r.rel for r in app.rows], ["src", "top.txt"])
+            app.reveal_path(os.path.join(d, "src", "app", "main.py"))
+            self.assertEqual(app.current().rel, "src/app/main.py")
+            app.reveal_path("/somewhere/else.py")  # outside the root: ignored
+            self.assertEqual(app.current().rel, "src/app/main.py")
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
 class Index(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="frex-test-")

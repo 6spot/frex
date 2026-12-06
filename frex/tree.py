@@ -465,6 +465,40 @@ def viewer_socket(block_id):
     return os.path.join(tempfile.gettempdir(), f"frex-{digest}.sock")
 
 
+def tree_socket(block_id):
+    """Where the tree in `block_id` listens for the viewer. Must match viewer.py."""
+    digest = hashlib.sha1(block_id.encode()).hexdigest()[:12]
+    return os.path.join(tempfile.gettempdir(), f"frex-tree-{digest}.sock")
+
+
+def serve(path, out):
+    """Accept one JSON message per connection on `path` and queue it."""
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        srv.bind(path)
+        os.chmod(path, 0o600)
+        srv.listen(8)
+    except OSError:
+        return
+    while True:
+        conn, _ = srv.accept()
+        with conn:
+            data = b""
+            while not data.endswith(b"\n"):
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+            try:
+                out.put(json.loads(data))
+            except ValueError:
+                pass
+
+
 VIEWER_HEIGHT = 0.65  # share of the terminal's column the viewer takes
 
 
@@ -736,6 +770,10 @@ class App:
         self.following = bool(follow)
         self.cwds = queue.Queue()
         self.status_q = queue.Queue()
+        self.inbox = queue.Queue()  # from the viewer: tabs it switched to
+        if self.viewer.me:
+            self.sock = tree_socket(self.viewer.me)
+            threading.Thread(target=serve, args=(self.sock, self.inbox), daemon=True).start()
         self.sent_base = (None, None)  # what the viewer was last told to compare with
         self.changes_before_branch = False  # the c filter before b turned it on
         self.status_wake = threading.Event()
@@ -903,7 +941,8 @@ class App:
         rev, rev_name = self.compare_with()
         err = self.viewer.send({"op": op, "path": row.path, "cwd": self.tree.root, "mode": mode,
                                 "kind": KIND_NAMES.get(kind), "diff": diff, "focus": focus,
-                                "line": line, "rev": rev, "rev_name": rev_name})
+                                "line": line, "rev": rev, "rev_name": rev_name,
+                                "tree": self.viewer.me})
         if err:
             self.say(err)
 
@@ -934,6 +973,17 @@ class App:
                  for rel, (kind, _) in self.tree.status.files.items() if kind != IGNORED}
         self.viewer.notify({"op": "base", "root": self.tree.root, "rev": rev, "rev_name": name,
                             "files": files if len(files) <= 5000 else None})
+
+    def reveal_path(self, path):
+        """The viewer switched to `path`: open its folders and select it, like
+        IntelliJ's autoscroll from source. Filters stay as they are."""
+        if self.finder is not None:
+            return
+        rel = self.tree.rel(os.path.realpath(path))
+        if rel.startswith(".."):
+            return  # not under this tree's root
+        self.tree.reveal(os.path.dirname(rel))
+        self.rebuild(keep=rel)
 
     def toggle_branch(self):
         """Compare with the base branch (what a pull request would contain), or
@@ -998,6 +1048,13 @@ class App:
     def poll(self):
         if self.code.ready():
             self.restart()
+        while True:
+            try:
+                msg = self.inbox.get_nowait()
+            except queue.Empty:
+                break
+            if msg.get("op") == "reveal" and msg.get("path"):
+                self.reveal_path(msg["path"])
         if self.keys.changed():
             self.say(self.keys.errors[0] if self.keys.errors else "keys.conf loaded")
         while True:
