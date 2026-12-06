@@ -16,7 +16,7 @@ Press **Cmd+Shift+E** in a Rex terminal. A tree of the terminal's project opens 
 
 ![frex in Rex: the git-coloured project tree on the left, a coding agent at work beside it, and Rex's frame around the focused pane](docs/screenshot.png)
 
-![The frex tree beside a Claude Code session in the same Rex tab: it works next to any terminal program, so you can watch which files an agent touches](docs/screenshot-agent.png)
+![Reviewing an agent's work in one Rex tab: the tree in branch mode with +/− counts, the viewer showing app.js as a diff against main, and the agent still running below](docs/screenshot-agent.png)
 
 ![The tree in branch mode (b): only the files a pull request against main would contain, each with its +/− line count and git code, beside the agent that wrote them](docs/screenshot-branch.png)
 
