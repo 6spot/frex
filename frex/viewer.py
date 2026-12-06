@@ -331,6 +331,14 @@ def wrap_chars(segs, width):
 # ---------------------------------------------------------------- highlighting
 
 
+# Files Pygments doesn't know by name, and the lexer that reads them well.
+# Bazel's Starlark is Python syntax; Pygments maps BUILD and *.bzl but not these.
+EXTRA_LEXERS = {
+    ".bazel": "python", ".star": "python", ".sky": "python",
+    "Tiltfile": "python", ".bazelrc": "bash", ".bazelversion": "text",
+}
+
+
 def lexer_for(path=None, lang=None):
     if lex is None:
         return None
@@ -340,7 +348,15 @@ def lexer_for(path=None, lang=None):
             return get_lexer_by_name(lang, **opts)
         return get_lexer_for_filename(path, **opts)
     except ClassNotFound:
-        return None
+        pass
+    name = os.path.basename(path or "")
+    extra = EXTRA_LEXERS.get(name) or EXTRA_LEXERS.get(os.path.splitext(name)[1].lower())
+    if extra:
+        try:
+            return get_lexer_by_name(extra, **opts)
+        except ClassNotFound:
+            pass
+    return None
 
 
 def highlight(text, lexer):

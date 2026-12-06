@@ -53,6 +53,17 @@ class ParseKeys(unittest.TestCase):
         self.assertEqual(keys("\x1b]11;rgb:ffff/ffff/ffff\x1b\\"), [("osc", 11, "rgb:ffff/ffff/ffff")])
 
 
+@unittest.skipIf(get_lexer_by_name is None, "needs Pygments")
+class Lexers(unittest.TestCase):
+    def test_bazel_files_are_starlark(self):
+        for name in ("BUILD", "BUILD.bazel", "MODULE.bazel", "WORKSPACE.bazel", "defs.bzl", "x.star"):
+            self.assertEqual(v.lexer_for(path="/r/" + name).name, "Python", name)
+        self.assertEqual(v.comment_prefix(v.lexer_for(path="/r/MODULE.bazel")), "# ")
+
+    def test_unknown_stays_plain(self):
+        self.assertIsNone(v.lexer_for(path="/r/notes.unknownext"))
+
+
 class Columns(unittest.TestCase):
     def test_tabs_and_wide_characters(self):
         self.assertEqual(v.to_col("a\tb", 2), 4)
