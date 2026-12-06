@@ -797,8 +797,12 @@ class App:
         elif key in (ord("G"), curses.KEY_END):
             self.sel = n - 1
         elif key in (ord("l"), curses.KEY_RIGHT) and row:
-            if row.is_dir:
+            # Like IntelliJ: expand a closed folder, step into an open one,
+            # so holding the key drills down the way holding ← climbs out.
+            if row.is_dir and not self.tree.is_open(row.rel):
                 self.toggle(row, True)
+            elif row.is_dir and self.sel + 1 < n and self.rows[self.sel + 1].depth > row.depth:
+                self.sel += 1
         elif key in (ord("h"), curses.KEY_LEFT) and row:
             if row.is_dir and self.tree.is_open(row.rel):
                 self.toggle(row, False)
