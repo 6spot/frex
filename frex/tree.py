@@ -552,6 +552,9 @@ PALETTE = {
     DELETED: (245, curses.COLOR_WHITE),
 }
 DIM, HEAD, DIFF_ADD, DIFF_DEL, DIFF_HUNK = 20, 21, 22, 23, 24
+# Palette slots the tree redefines for exact icon colours: none of the
+# colours above (68, 71, 100, 110, 167, 203, 244, 245) is among them.
+ICON_SLOTS = [n for n in range(120, 166)]
 
 LEGEND = [
     (ADDED, "added"), (MODIFIED, "modified"), (UNVERSIONED, "unversioned"),
@@ -646,6 +649,7 @@ class App:
         self.attr[CONFLICT] |= curses.A_BOLD
         self.rich = rich
         self.icon_pairs = {}
+        self.exact = rich and curses.can_change_color()
 
     def icon(self, name, is_dir=False, is_open=False):
         """(glyph + space, attr) for a row, or ("", 0) with icons off."""
@@ -654,12 +658,22 @@ class App:
         glyph, rgb = icons.icon_for(name, is_dir, is_open)
         if not self.rich:
             return glyph + " ", 0
-        color = icons.xterm256(rgb)
-        pair = self.icon_pairs.get(color)
-        if pair is None and len(self.icon_pairs) < 60:
-            n = 40 + len(self.icon_pairs)
-            curses.init_pair(n, color, -1)
-            pair = self.icon_pairs[color] = curses.color_pair(n)
+        pair = self.icon_pairs.get(rgb)
+        if pair is None and len(self.icon_pairs) < len(ICON_SLOTS):
+            k = len(self.icon_pairs)
+            color = icons.xterm256(rgb)
+            if self.exact:
+                # Give the icon its exact colour in a palette slot of our own.
+                # Rounding to the 256 colours turned Java orange into the red
+                # of unversioned files. The change stays in this pane, and
+                # curses resets the palette when it exits.
+                color = ICON_SLOTS[k]
+                try:
+                    curses.init_color(color, *(round(c * 1000 / 255) for c in rgb))
+                except curses.error:
+                    color = icons.xterm256(rgb)
+            curses.init_pair(40 + k, color, -1)
+            pair = self.icon_pairs[rgb] = curses.color_pair(40 + k)
         return glyph + " ", pair or 0
 
     # -- helpers -----------------------------------------------------------
