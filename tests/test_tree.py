@@ -257,6 +257,40 @@ class Width(unittest.TestCase):
         w.tick()
         self.assertEqual(t.load_settings()["tree_width"], 0.33)
 
+    def test_a_resize_while_starting_wins(self):
+        w = self.keeper(0.178)
+        w.tick()
+        self.assertEqual(self.pane, 0.178)
+        self.pane = 0.228                  # Cmd+Ctrl+Right right after opening
+        w.next_check = 0
+        w.tick()
+        self.assertFalse(w.fixing)
+        self.assertEqual((self.pane, t.load_settings()["tree_width"]), (0.228, 0.228))
+
+    def test_the_apps_first_draw_is_undone(self):
+        w = self.keeper(0.2)
+        w.tick()
+        self.pane = 0.5                    # the app draws the new split at 50/50
+        w.next_check = 0
+        w.tick()
+        self.assertEqual(self.pane, 0.2)
+        self.assertTrue(w.fixing)
+
+    def test_rounding_never_keeps_it_fixing(self):
+        w = self.keeper(0.178)
+        w.tick()
+        sets = []
+        for k in range(8):                 # the app reports a rounded width
+            self.pane = 0.169
+            w.next_check = 0
+            before = self.pane
+            w.tick()
+            sets.append(self.pane != before)
+        self.assertEqual(sets, [False] * 8)  # no tug of war
+        w.start -= 7
+        w.tick()
+        self.assertFalse(w.fixing)
+
     def test_after_a_restart_the_current_width_is_not_a_choice(self):
         self.pane = 0.2
         w = self.keeper(0.25, fixing=False)

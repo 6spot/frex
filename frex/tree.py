@@ -716,7 +716,7 @@ for _, w in ipairs(rex.session.view{}.windows or {}) do
   for _, l in ipairs(w.layers or {}) do
     local s = find(l.layout)
     if s then
-      if want <= 0 or math.abs((s.ratio or 0) - want) < 0.01 then return { ratio = s.ratio } end
+      if want <= 0 or math.abs((s.ratio or 0) - want) < 0.02 then return { ratio = s.ratio } end
       rex.session.resize_pane{ direction = "horizontal", before_block_id = me,
                                after_block_id = first(s.after), ratio = want }
       return { ratio = want, set = true }
@@ -741,6 +741,7 @@ class Width:
         self.fixing = bool(me and self.rex and fixing)
         self.start = self.last_set = time.time()
         self.next_check = 0
+        self.checks = 0
         self.resized_at = None
         # After a self-restart the first reading is just where the pane is,
         # not something you chose: only changes after it are saved.
@@ -764,10 +765,22 @@ class Width:
         if self.fixing:
             if now >= self.next_check or self.resized_at:
                 self.resized_at, self.next_check = None, now + 1
-                if self.call(self.want).get("set"):
-                    self.last_set = now
-            # Done once the width has held for 2 seconds (and at least 4 after starting).
-            if now > max(self.start + 4, self.last_set + 2):
+                ratio = self.call(0).get("ratio")
+                if isinstance(ratio, (int, float)) and abs(ratio - self.want) >= 0.02:
+                    if self.checks == 0 or abs(ratio - 0.5) < 0.03:
+                        # The width it was opened at, or the app's 50/50 first draw: ours wins.
+                        self.call(self.want)
+                        self.last_set = now
+                    elif 0.05 <= ratio <= 0.95:
+                        # Neither: you resized it (the shortcut, say). Yours wins.
+                        self.want, self.fixing = ratio, False
+                        save_settings(tree_width=round(ratio, 3))
+                        return
+                self.checks += 1
+            # Done once the width has held for 2 seconds (at least 4 after starting),
+            # and in any case after 6, so a layout that never quite settles (the app
+            # rounds to whole columns) can't keep undoing your resizes.
+            if now > min(self.start + 6, max(self.start + 4, self.last_set + 2)):
                 self.fixing = False
             return
         # A resize signal (you dragged the divider, or used the wider/narrower
@@ -780,7 +793,9 @@ class Width:
             if self.baseline and isinstance(ratio, (int, float)):
                 self.want, self.baseline = ratio, False
                 return
-            if isinstance(ratio, (int, float)) and 0.05 <= ratio <= 0.95 and abs(ratio - self.want) > 0.005:
+            # 1.5% of slack: the app rounds widths to whole columns, and saving
+            # each rounding would make the width creep with every reopen.
+            if isinstance(ratio, (int, float)) and 0.05 <= ratio <= 0.95 and abs(ratio - self.want) >= 0.015:
                 self.want = ratio
                 save_settings(tree_width=round(ratio, 3))
 
