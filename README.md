@@ -8,6 +8,8 @@ Press **Cmd+Shift+E** in a Rex terminal. A tree of the terminal's project opens 
 
 ![The frex tree beside a Claude Code session in the same Rex tab: it works next to any terminal program, so you can watch which files an agent touches](docs/screenshot-agent.png)
 
+![The tree in branch mode (b): only the files a pull request against main would contain, each with its +/− line count and git code, beside the agent that wrote them](docs/screenshot-branch.png)
+
 It's a "plugin" in the only sense Rex has today: a Lua module for Rex's config plus two Python programs that run in panes. No dependencies beyond Python and git. Pygments, for highlighting, is optional and the installer sets it up.
 
 ## Install
