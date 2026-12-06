@@ -552,9 +552,6 @@ PALETTE = {
     DELETED: (245, curses.COLOR_WHITE),
 }
 DIM, HEAD, DIFF_ADD, DIFF_DEL, DIFF_HUNK = 20, 21, 22, 23, 24
-# Palette slots the tree redefines for exact icon colours: none of the
-# colours above (68, 71, 100, 110, 167, 203, 244, 245) is among them.
-ICON_SLOTS = [n for n in range(120, 166)]
 
 LEGEND = [
     (ADDED, "added"), (MODIFIED, "modified"), (UNVERSIONED, "unversioned"),
@@ -649,7 +646,11 @@ class App:
         self.attr[CONFLICT] |= curses.A_BOLD
         self.rich = rich
         self.icon_pairs = {}
-        self.exact = rich and curses.can_change_color()
+        # curses only knows the 256 numbered colours, and themes redefine
+        # those, so on a truecolor terminal the icons are repainted in their
+        # exact RGB after each refresh (see paint_icons).
+        self.truecolor = rich and os.environ.get("COLORTERM") in ("truecolor", "24bit")
+        self.overlay = []
 
     def icon(self, name, is_dir=False, is_open=False):
         """(glyph + space, attr) for a row, or ("", 0) with icons off."""
@@ -658,23 +659,36 @@ class App:
         glyph, rgb = icons.icon_for(name, is_dir, is_open)
         if not self.rich:
             return glyph + " ", 0
-        pair = self.icon_pairs.get(rgb)
-        if pair is None and len(self.icon_pairs) < len(ICON_SLOTS):
-            k = len(self.icon_pairs)
-            color = icons.xterm256(rgb)
-            if self.exact:
-                # Give the icon its exact colour in a palette slot of our own.
-                # Rounding to the 256 colours turned Java orange into the red
-                # of unversioned files. The change stays in this pane, and
-                # curses resets the palette when it exits.
-                color = ICON_SLOTS[k]
-                try:
-                    curses.init_color(color, *(round(c * 1000 / 255) for c in rgb))
-                except curses.error:
-                    color = icons.xterm256(rgb)
-            curses.init_pair(40 + k, color, -1)
-            pair = self.icon_pairs[rgb] = curses.color_pair(40 + k)
+        self.icon_rgb = rgb
+        color = icons.xterm256(rgb)  # the fallback, and what curses believes
+        pair = self.icon_pairs.get(color)
+        if pair is None and len(self.icon_pairs) < 40:
+            n = 40 + len(self.icon_pairs)
+            curses.init_pair(n, color, -1)
+            pair = self.icon_pairs[color] = curses.color_pair(n)
         return glyph + " ", pair or 0
+
+    def exact_icon(self, y, x, glyph, limit):
+        """Queue an icon to be repainted in its exact colour after refresh."""
+        if self.truecolor and glyph and x < limit:
+            self.overlay.append((y, x, glyph[0], self.icon_rgb))
+
+    def paint_icons(self):
+        """Repaint queued icons in 24-bit colour, behind curses' back.
+
+        curses keeps the rounded colour in its own model and only rewrites a
+        cell when its content changes, so the exact colour stays until then,
+        and gets painted again after that refresh. DECSC/DECRC keep curses'
+        cursor and attributes as they were.
+        """
+        if not self.overlay:
+            return
+        out = ["\x1b7"]
+        for y, x, ch, (r, g, b) in self.overlay:
+            out.append(f"\x1b[{y + 1};{x + 1}H\x1b[0;38;2;{r};{g};{b}m{ch}")
+        out.append("\x1b8")
+        sys.stdout.write("".join(out))
+        sys.stdout.flush()
 
     # -- helpers -----------------------------------------------------------
 
@@ -1082,10 +1096,12 @@ class App:
 
     def draw(self):
         self.scr.erase()
+        self.overlay = []
         h, w = self.scr.getmaxyx()
         if self.finder is not None:
             self.draw_finder(w)
             self.scr.refresh()
+            self.paint_icons()
             return
         tw = self.tree_width()
         self.draw_header(tw)
@@ -1094,8 +1110,10 @@ class App:
             self.draw_preview(tw, w - tw)
         self.draw_footer(w)
         if self.help:
+            self.overlay = []  # the help box covers the tree
             self.draw_help()
         self.scr.refresh()
+        self.paint_icons()
 
     def draw_finder(self, width):
         f = self.finder
@@ -1129,6 +1147,8 @@ class App:
             glyph, gattr = self.icon(path[cut:])
             if glyph:
                 self.put(y, x, glyph, (color | rev) if sel else (gattr or color), 2)
+                if not sel:
+                    self.exact_icon(y, x, glyph, width)
                 x += 2
             # file name, then its directory, dimmed; matched letters bold and underlined
             for start, text, base in ((cut, path[cut:], color), (0, path[:cut].rstrip("/"), dim)):
@@ -1192,6 +1212,8 @@ class App:
                 # colour would paint a block of it behind the glyph.
                 icon_attr = attr if attr & curses.A_REVERSE else (gattr or attr)
                 self.put(y, len(lead), glyph, icon_attr, width - 3 - len(lead))
+                if not attr & curses.A_REVERSE:
+                    self.exact_icon(y, len(lead), glyph, width - 3)
             x = len(lead) + len(glyph)
             self.put(y, x, name, attr, width - 3 - x)
             if code:

@@ -1,8 +1,9 @@
 """File type icons: Nerd Font glyphs and their colours.
 
 Rex (like Ghostty, whose core it uses) draws Nerd Font symbols without a
-patched font. Each icon is (glyph, (r, g, b)); the tree maps the colour to
-the nearest of the 256 terminal colours, the viewer uses it as is.
+patched font. Each icon is (glyph, (r, g, b)). Both panes draw that exact
+colour on truecolor terminals; elsewhere the tree uses the nearest of the
+256 terminal colours.
 Set FREX_ICONS=0, or icons = false in setup{}, to turn them off.
 """
 import os
