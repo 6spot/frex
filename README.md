@@ -59,6 +59,7 @@ require("frex").setup{
   wider_key = "ctrl+cmd+right",   --   between min_width (0.10) and max_width (0.60)
   editor_keys = true,             -- pass Cmd+S, Cmd+Z, Shift+Cmd+Z to the editor
   icons = true,                   -- file type icons in the tree, finder and tabs
+  external_editor = false,        -- e and Enter open your $EDITOR (see Editing)
 }
 ```
 
@@ -175,8 +176,8 @@ While the viewer has focus, the current line is highlighted, in view mode too, s
 | `m` | Markdown preview / source |
 | `w` | soft-wrap long lines |
 | `/`, `n`/`N` | find |
-| `e`, `Enter`, click the text | edit the file right here |
-| `E` | edit in `$EDITOR`, then come back |
+| `e`, `Enter`, click the text | edit the file right here (or in your `$EDITOR`, with `external_editor`) |
+| `E` | edit in `$EDITOR` (`vi` if unset), then come back |
 | `o` | open in the default app (`rex open`) |
 | `Esc` | back to the file tree |
 | `?` | key help |
@@ -210,6 +211,24 @@ Enter keeps the indent and indents after `{`, `[`, `(` (and `:` in Python and YA
 If the file changes on disk while you edit, an unmodified buffer just reloads. A modified one keeps your text, and saving asks before overwriting.
 
 **Why Cmd works in a terminal.** The viewer turns on the kitty keyboard protocol, so Rex sends it `⌘` combinations, and a plain `Esc`, as distinct sequences. frex binds `⌘S`, `⌘Z` and `⇧⌘Z` so they reach the viewer. In other panes those keys pass straight through. `⌘C` is deliberately not bound, so Rex's own copy keeps working everywhere. Copy from the editor with `⌃C`. It goes to the system clipboard (`pbcopy`, `wl-copy`, `xclip` or `xsel`) and, through OSC 52, to the clipboard of the machine you're sitting at, even when the Rex server is remote.
+
+### Your own editor
+
+`E` hands the current file to `$EDITOR` (`vi` if it isn't set) in the viewer pane. Quit the editor and you're back on the same tab, reloaded with your changes.
+
+If that's how you always want to edit, turn it on for `e` and `Enter` too:
+
+```lua
+require("frex").setup{ external_editor = true }
+```
+
+Then `e`, `Enter`, and `e` in the tree open the file in your editor, at the line you're on. Quit and you're back where you were: same tab, same view, a diff still a diff, recomputed against what you saved. A click in the text only moves the highlight, so clicking into the pane doesn't throw you into vim.
+
+The trade-off: while your editor runs, it has the whole pane. To look at another file, quit first, or use your editor's own way of opening files.
+
+The editor is `$VISUAL` if set, else `$EDITOR`, the order git uses. With neither set, `external_editor` does nothing and you get the built-in editor. Rex starts frex with your login shell's environment, so export the variable in your shell profile (`~/.zshenv`, `~/.zprofile`), then reopen the viewer.
+
+The line goes over as `+N` for vim, nvim, nano, emacs, micro and kakoune, `file:N` for helix, Sublime and Zed, and `-g file:N` for VS Code and Cursor. Other editors open at the top. A GUI editor needs its wait flag (`code --wait`), or frex comes back before you've edited anything. It reloads the file when it changes anyway.
 
 ## How it works
 

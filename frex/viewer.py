@@ -33,6 +33,7 @@ import os
 import queue
 import re
 import select
+import shlex
 import shutil
 import signal
 import socket
@@ -1725,6 +1726,48 @@ HELP_EDIT = [
 ]
 
 
+# ---------------------------------------------------------------- $EDITOR
+
+def user_editor():
+    """Your editor, if you've set one: $VISUAL, then $EDITOR (git's order)."""
+    return (os.environ.get("VISUAL") or os.environ.get("EDITOR") or "").strip()
+
+
+def external_editor():
+    """The editor e and Enter use instead of the built-in one, or "".
+
+    Opt-in: external_editor = true in setup{} (FREX_EXTERNAL_EDITOR=1), and
+    only with $EDITOR or $VISUAL set. E uses $EDITOR either way.
+    """
+    if os.environ.get("FREX_EXTERNAL_EDITOR") != "1":
+        return ""
+    return user_editor()
+
+
+# How editors take "open at line N".
+PLUS_LINE = {"vi", "vim", "nvim", "gvim", "mvim", "view", "nano", "pico", "emacs", "emacsclient",
+             "micro", "kak", "joe", "jed", "mg", "ne", "ed", "ex", "vis", "amp"}
+COLON_LINE = {"hx", "helix", "subl", "zed", "mate"}
+GOTO_LINE = {"code", "code-insiders", "codium", "cursor", "windsurf"}
+
+
+def editor_args(editor, path, line):
+    """The arguments after the editor command to open `path` at `line`."""
+    try:
+        word = shlex.split(editor)[0]
+    except (ValueError, IndexError):
+        word = editor
+    name = os.path.basename(word)
+    if line and line > 1:
+        if name in PLUS_LINE:
+            return [f"+{line}", path]
+        if name in COLON_LINE:
+            return [f"{path}:{line}"]
+        if name in GOTO_LINE:
+            return ["-g", f"{path}:{line}"]
+    return [path]
+
+
 class App:
     def __init__(self, sock, height=None):
         self.sock = sock
@@ -1956,7 +1999,7 @@ class App:
             if msg.get("focus") or msg.get("op") == "edit":
                 self.rex("block", "focus", os.environ.get("REX_BLOCK", ""))
             if msg.get("op") == "edit":
-                self.start_edit(self.doc())
+                self.edit(self.doc())
 
     def reveal_in_tree(self):
         """After a tab switch here, show the file in the tree too."""
@@ -2037,21 +2080,40 @@ class App:
                         "y close · esc cancel", answer)
         return None
 
-    def external_edit(self):
+    def edit(self, d, at=None):
+        """e, Enter, the tree's e: your $EDITOR if you opted in, else the editor here."""
+        if d is not None and external_editor():
+            return self.external_edit(at)
+        self.start_edit(d, at)
+
+    def external_edit(self, at=None):
+        """Hand the file to $EDITOR in this pane, at the line you're on; reload after."""
         d = self.doc()
         if not d or d.type in ("image", "binary"):
             return self.say("Can't edit this file here; press o to open it in its app")
         if d.ed and d.ed.dirty:
             return self.say("Save your changes first (⌘S)")
+        if at:
+            line = at[0] + 1
+        elif d.ed:
+            line = d.ed.row + 1
+        else:
+            line = d.source_row(self.geometry(d)[1], d.cursor) + 1
         d.ed, d.editing = None, False
-        editor = os.environ.get("EDITOR", "vi")
+        editor = user_editor() or "vi"
         self.term_off()
         try:
-            subprocess.run(["sh", "-c", editor + ' "$1"', "sh", d.path], cwd=d.cwd)
+            subprocess.run(["sh", "-c", editor + ' "$@"', "sh", *editor_args(editor, d.path, line)],
+                           cwd=d.cwd)
         finally:
             self.term_on()
-        d.show_diff = False
         d.reload()
+        # Back where you were: the same tab and view (a diff stays a diff), the
+        # highlight on the line you edited if the view shows file lines.
+        if not d.show_diff and not d.wrap and (d.type == "text" or d.type == "markdown" and d.raw):
+            d.cursor = line - 1
+            self.move_cursor(0)  # clamps it and scrolls it into view
+        self.dirty = True
 
     def start_edit(self, d, at=None):
         """Edit `d` here. `at` is (row, display column) to put the caret at."""
@@ -2437,7 +2499,7 @@ class App:
             d.left = 0
             self.say("Soft wrap on" if d.wrap else "Soft wrap off")
         elif act == "edit":
-            self.start_edit(d)
+            self.edit(d)
         elif act == "external_edit":
             self.external_edit()
         elif ev in ("cmd+s", "ctrl+s") and d and d.ed:
@@ -2624,6 +2686,11 @@ class App:
             return None
         hit = self.text_hit(d, x, y)
         if hit is None:
+            return None
+        if not (d.editing and d.buffer_shown()) and external_editor():
+            # Your $EDITOR takes the whole pane, so a click (say, to focus the
+            # pane) only moves the highlight; e opens the editor there.
+            d.cursor = hit[0]
             return None
         if not (d.editing and d.buffer_shown()):  # a click in the text starts editing there
             self.start_edit(d, at=hit)

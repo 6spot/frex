@@ -16,6 +16,7 @@
 --   narrower_key  "ctrl+cmd+left",  wider_key "ctrl+cmd+right"
 --   editor_keys   true              pass Cmd+S, Cmd+Z, Shift+Cmd+Z to the viewer
 --   icons         true              file type icons (Nerd Font glyphs)
+--   external_editor false           e and Enter open your $EDITOR instead of the built-in editor
 --   python        "python3"         the interpreter that runs the tree
 --   script        <root>/frex/tree.py
 -- Set a key to false to leave it unbound.
@@ -167,9 +168,17 @@ function M.setup(opts)
     local win = focused.window_id
     local anchor = terminal_in(win, focused.block_id)
     local cwd = cwd_of(anchor or focused.block_id)
+    -- frex reads these from its environment; env sets them for the tree,
+    -- and the tree passes them on to the viewer.
+    local env = {}
+    if opts.icons == false then env[#env + 1] = "FREX_ICONS=0" end
+    if opts.external_editor then env[#env + 1] = "FREX_EXTERNAL_EDITOR=1" end
     local command = { python, script }
-    if opts.icons == false then  -- frex reads FREX_ICONS; env sets it for the tree
-      command = { "env", "FREX_ICONS=0", python, script }
+    if #env > 0 then
+      command = { "env" }
+      for _, e in ipairs(env) do command[#command + 1] = e end
+      command[#command + 1] = python
+      command[#command + 1] = script
     end
     -- The tree sizes itself: the width you last gave a tree, else this one.
     command[#command + 1] = "--width"

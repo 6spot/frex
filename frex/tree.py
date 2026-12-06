@@ -597,6 +597,8 @@ class Viewer:
             env = ["--env", "FREX_KEYLOG"] if os.environ.get("FREX_KEYLOG") else []  # debugging
             if not icons.enabled():
                 env += ["--env", "FREX_ICONS=0"]
+            if os.environ.get("FREX_EXTERNAL_EDITOR") == "1":
+                env += ["--env", "FREX_EXTERNAL_EDITOR=1"]
             r = subprocess.run([self.bin, "run", "--json", "--focus=false", "--label", self.LABEL,
                                 *env, *opts, "--", *cmd, *extra], capture_output=True)
             if r.returncode == 0:
