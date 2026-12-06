@@ -9,7 +9,8 @@
 -- Options (all optional):
 --   key           "cmd+shift+e"     open / focus / close the tree
 --   find_key      "cmd+shift+o"     Go to File: fuzzy-find a file by path
---   width         0.25              share of the tab the tree opens at
+--   width         0.25              share of the tab the first tree opens at; after
+--                                   that a tree opens as wide as you last made one
 --   step          0.05              how much the resize keys change it
 --   min_width     0.10, max_width 0.60
 --   narrower_key  "ctrl+cmd+left",  wider_key "ctrl+cmd+right"
@@ -151,6 +152,9 @@ function M.setup(opts)
     if opts.icons == false then  -- frex reads FREX_ICONS; env sets it for the tree
       command = { "env", "FREX_ICONS=0", python, script }
     end
+    -- The tree sizes itself: the width you last gave a tree, else this one.
+    command[#command + 1] = "--width"
+    command[#command + 1] = tostring(opts.width or opts.ratio or 0.25)
     for _, a in ipairs(extra or {}) do command[#command + 1] = a end
     if anchor then
       command[#command + 1] = "--follow"

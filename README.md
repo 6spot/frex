@@ -54,13 +54,15 @@ Options go in the `setup` call in `init.lua`. All of them are optional:
 require("frex").setup{
   key = "cmd+shift+e",            -- open / focus / close the tree
   find_key = "cmd+shift+o",       -- Go to File, from any pane in the tab
-  width = 0.25,                   -- share of the tab the tree opens at
+  width = 0.25,                   -- share of the tab the first tree opens at
   narrower_key = "ctrl+cmd+left", -- resize the tree, `step` (0.05) per press,
   wider_key = "ctrl+cmd+right",   --   between min_width (0.10) and max_width (0.60)
   editor_keys = true,             -- pass Cmd+S, Cmd+Z, Shift+Cmd+Z to the editor
   icons = true,                   -- file type icons in the tree, finder and tabs
 }
 ```
+
+**Width.** The tree opens at `width` the first time. Resize it, by dragging the divider or with the wider/narrower keys, and frex remembers: the next tree opens as wide as you left the last one. The width is kept in `~/.local/state/frex/settings.json`. Delete `tree_width` there to go back to `width`.
 
 Set any key to `false` to leave it unbound. The actions are also in the command palette ("Toggle File Tree", "Go to File", "File Tree: Wider", "File Tree: Narrower"), and you can run them with `rex do frex_tree`, `frex_find`, `frex_tree_wider` and `frex_tree_narrower`.
 

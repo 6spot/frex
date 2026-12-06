@@ -218,6 +218,56 @@ class BranchMode(unittest.TestCase):
         self.assertEqual(t.Status.load(self.dir, branch_mode=True).base, "main")
 
 
+class Width(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="frex-test-")
+        self.old = os.environ.get("XDG_STATE_HOME")
+        os.environ["XDG_STATE_HOME"] = self.dir
+        self.pane = 0.5  # what the app laid out
+
+    def tearDown(self):
+        if self.old is None:
+            os.environ.pop("XDG_STATE_HOME", None)
+        else:
+            os.environ["XDG_STATE_HOME"] = self.old
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def keeper(self, want, fixing=True):
+        w = t.Width("block:x", want, fixing)
+        w.rex = "rex"
+
+        def call(ratio):
+            if ratio > 0 and abs(self.pane - ratio) >= 0.01:
+                self.pane = ratio
+                return {"ratio": ratio, "set": True}
+            return {"ratio": self.pane}
+        w.call = call
+        return w
+
+    def test_sets_its_width_then_remembers_yours(self):
+        w = self.keeper(0.25)
+        w.tick()
+        self.assertEqual(self.pane, 0.25)  # pulled back from the app's 50/50
+        w.start = w.last_set = 0           # the layout has settled
+        w.tick()
+        self.assertFalse(w.fixing)
+        self.pane = 0.33                   # you drag the divider
+        w.resized()
+        w.resized_at -= 1
+        w.tick()
+        self.assertEqual(t.load_settings()["tree_width"], 0.33)
+
+    def test_after_a_restart_the_current_width_is_not_a_choice(self):
+        self.pane = 0.2
+        w = self.keeper(0.25, fixing=False)
+        w.tick()
+        self.assertEqual((self.pane, t.load_settings()), (0.2, {}))
+        self.pane = 0.3
+        w.next_check = 0
+        w.tick()
+        self.assertEqual(t.load_settings()["tree_width"], 0.3)
+
+
 class Reveal(unittest.TestCase):
     def test_reveal_opens_folders_and_selects(self):
         d = tempfile.mkdtemp(prefix="frex-test-")
