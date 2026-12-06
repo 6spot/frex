@@ -530,7 +530,7 @@ LEGEND = [
 HELP = [
     "j/k ↑/↓   move           g/G   top/bottom",
     "/         go to file (fuzzy, by path; name:42 for a line)",
-    "l/→  h/←  open/close dir  click select, click again open",
+    "l/→  h/←  open dir or move down / close dir or move up",
     "enter     open file in the viewer pane",
     "o/space   open in the viewer, stay in the tree",
     "d         diff vs HEAD in the viewer",
@@ -820,17 +820,19 @@ class App:
         elif key in (ord("G"), curses.KEY_END):
             self.sel = n - 1
         elif key in (ord("l"), curses.KEY_RIGHT) and row:
-            # Like IntelliJ: expand a closed folder, step into an open one,
-            # so holding the key drills down the way holding ← climbs out.
+            # Like IntelliJ: expand a closed folder, otherwise move down. Holding
+            # the key walks down the tree, opening every folder on the way.
             if row.is_dir and not self.tree.is_open(row.rel):
                 self.toggle(row, True)
-            elif row.is_dir and self.sel + 1 < n and self.rows[self.sel + 1].depth > row.depth:
-                self.sel += 1
+            else:
+                self.sel = min(n - 1, self.sel + 1)
         elif key in (ord("h"), curses.KEY_LEFT) and row:
+            # The mirror: collapse an open folder, otherwise move up. Holding it
+            # walks up the tree, closing every folder on the way.
             if row.is_dir and self.tree.is_open(row.rel):
                 self.toggle(row, False)
-            elif "/" in row.rel:
-                self.rebuild(keep=row.rel.rsplit("/", 1)[0])
+            else:
+                self.sel = max(0, self.sel - 1)
         elif key in (10, 13, curses.KEY_ENTER) and row:
             self.activate(row)
         elif key in (ord("o"), ord(" ")) and row and not row.is_dir:

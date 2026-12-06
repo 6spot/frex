@@ -72,7 +72,7 @@ Files and folders get type icons, coloured by language, as in IntelliJ, and so d
 | Key | Action |
 | --- | --- |
 | `j`/`k`, arrows, mouse | move, click again to open |
-| `l`/`h` | expand / collapse (or go to parent) |
+| `→`/`←` (`l`/`h`) | expand a folder or move down / collapse a folder or move up. Hold `→` to open the whole tree, hold `←` to fold it back, like IntelliJ |
 | `/` | Go to File (below) |
 | `Enter` | open the file in the viewer and focus it |
 | `o` / `Space` | open the file in the viewer, stay in the tree |
