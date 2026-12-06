@@ -484,6 +484,14 @@ class Viewer:
             return "viewer did not start"
         return None
 
+    def notify(self, msg):
+        """Send to the tab's viewer if there is one; never start one for this."""
+        if not self.bin or not self.me:
+            return
+        viewer, _ = self.find()
+        if viewer:
+            self._send_wait(viewer_socket(viewer), (json.dumps(msg) + "\n").encode(), 1)
+
     def start(self, anchor):
         # The installer's venv (with Pygments) sits at the checkout's root.
         here = os.path.dirname(self.script)
@@ -675,6 +683,7 @@ class App:
         self.following = bool(follow)
         self.cwds = queue.Queue()
         self.status_q = queue.Queue()
+        self.sent_base = (None, None)  # what the viewer was last told to compare with
         self.status_wake = threading.Event()
         self.next_listing = 0
         self.code = CodeWatch()
@@ -837,9 +846,10 @@ class App:
         if mode == "diff" and not changed:
             return self.say("no changes")
         diff = [a for a in diff_argv(self.tree, row) if a != "--color=always"] if changed else None
+        rev, rev_name = self.compare_with()
         err = self.viewer.send({"op": op, "path": row.path, "cwd": self.tree.root, "mode": mode,
                                 "kind": KIND_NAMES.get(kind), "diff": diff, "focus": focus,
-                                "line": line})
+                                "line": line, "rev": rev, "rev_name": rev_name})
         if err:
             self.say(err)
 
@@ -852,6 +862,24 @@ class App:
 
     def show_diff(self, row):
         self.send_to_viewer(row, mode="diff")
+
+    def compare_with(self):
+        """(revision, label) the viewer compares with: (None, None) means HEAD."""
+        st = self.tree.status
+        if self.tree.branch_mode and st.merge_base:
+            return st.merge_base, st.base.split("/", 1)[-1] if st.base.startswith("origin/") else st.base
+        return None, None
+
+    def tell_viewer_base(self):
+        """When the comparison point changes, move the viewer's open files to it."""
+        rev, name = self.compare_with()
+        if (rev, self.tree.root) == self.sent_base:
+            return
+        self.sent_base = (rev, self.tree.root)
+        files = {os.path.join(self.tree.root, rel): KIND_NAMES.get(kind)
+                 for rel, (kind, _) in self.tree.status.files.items() if kind != IGNORED}
+        self.viewer.notify({"op": "base", "root": self.tree.root, "rev": rev, "rev_name": name,
+                            "files": files if len(files) <= 5000 else None})
 
     def toggle_branch(self):
         """Compare with the base branch (what a pull request would contain), or
@@ -932,6 +960,7 @@ class App:
                 if mode and status.base_error and not self.tree.status.base_error:
                     self.say(status.base_error)
                 self.tree.status = status
+                self.tell_viewer_base()
                 self.tree.cache.clear()
                 self.rebuild()
                 if self.finder is not None and not self.finder["query"]:

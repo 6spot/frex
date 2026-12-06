@@ -113,7 +113,7 @@ Files and folders get type icons, coloured by language, as in IntelliJ, and so d
 
 ### Compare with main
 
-`b` shows what a pull request from your branch would contain: every file that differs from where the branch left `main`, committed or not, plus untracked files. The colours and codes then describe the branch: `A` added, `M` modified, `D` deleted, `R` renamed. The header reads `vs main`, changed files only are shown (`c` brings back the whole tree, still coloured against `main`), and the preview's diff (`p`, then `v`) is the branch's diff. `b` again goes back to comparing with HEAD.
+`b` shows what a pull request from your branch would contain: every file that differs from where the branch left `main`, committed or not, plus untracked files. The colours and codes then describe the branch: `A` added, `M` modified, `D` deleted, `R` renamed. The header reads `vs main`, and changed files only are shown (`c` brings back the whole tree, still coloured against `main`). The viewer follows: `d` shows the file's diff against `main` (the status bar says `Diff vs main`), and the gutter marks, while viewing and while editing, mark the lines changed on the branch. So you can walk a PR file by file. The tree's inline preview diff (`p`, then `v`) does the same. Files already open in the viewer move along when you press `b`, and unsaved edits stay. `b` again goes back to comparing with HEAD, everywhere.
 
 The comparison point is the merge-base, as on GitHub, so commits that land on `main` after you branched don't show up. The base is the remote's default branch (`origin/HEAD`), else `main` or `master`. For anything else, say a `develop` workflow, set it per repository:
 

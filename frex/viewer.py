@@ -6,7 +6,12 @@ Rex tab (starting one if there is none) and sends it files to open over a Unix
 socket derived from the pane's block id, one JSON object per connection:
 
     {"op": "open" | "edit", "path": ..., "kind": ..., "diff": [argv] | null,
-     "cwd": ..., "mode": "view" | "diff", "focus": bool}
+     "cwd": ..., "mode": "view" | "diff", "focus": bool,
+     "rev": commit | null, "rev_name": "main" | null}   (null: compare with HEAD)
+
+When the tree's comparison point changes (branch mode), it sends
+    {"op": "base", "root": ..., "rev": ..., "rev_name": ..., "files": {path: kind} | null}
+and open files under root move to it.
 
 It draws with 24-bit colour and the kitty graphics protocol (which Rex's
 terminal supports), not curses: an IntelliJ-style dark theme, syntax
@@ -676,6 +681,8 @@ class Doc:
         self.kind = msg.get("kind")
         self.diff = msg.get("diff")
         self.cwd = msg.get("cwd") or os.path.dirname(self.path)
+        self.rev = msg.get("rev") or "HEAD"           # what changes are measured against
+        self.rev_name = msg.get("rev_name") or "HEAD"
         self.show_diff = msg.get("mode") == "diff" and bool(self.diff)
         if self.show_diff:
             self.editing = False
@@ -710,9 +717,9 @@ class Doc:
         return None
 
     def head_lines(self):
-        """The file's lines at HEAD, or None if git doesn't have it."""
+        """The file's lines at the compared revision, or None if git doesn't have it."""
         try:
-            r = subprocess.run(["git", "show", "HEAD:./" + self.name], cwd=os.path.dirname(self.path),
+            r = subprocess.run(["git", "show", self.rev + ":./" + self.name], cwd=os.path.dirname(self.path),
                                capture_output=True, timeout=5)
         except (OSError, subprocess.TimeoutExpired):
             return None
@@ -722,7 +729,7 @@ class Doc:
         return (text[:-1] if text.endswith("\n") else text).split("\n")
 
     def edit_marks(self):
-        """Gutter marks for the buffer against HEAD, computed in memory as you type."""
+        """Gutter marks for the buffer against the compared revision, computed in memory as you type."""
         ed = self.ed
         if ed.base is None:
             if self.kind in ("unversioned", "added"):
@@ -830,10 +837,10 @@ class Doc:
     # -- content -----------------------------------------------------------
 
     def gutter_marks(self, count):
-        """Lines changed since HEAD, like IntelliJ's gutter: {line: add|mod|del}."""
+        """Lines changed since the compared revision, like IntelliJ's gutter: {line: add|mod|del}."""
         r = None
         try:
-            r = subprocess.run(["git", "diff", "-U0", "--no-color", "--no-ext-diff", "HEAD", "--", self.path],
+            r = subprocess.run(["git", "diff", "-U0", "--no-color", "--no-ext-diff", self.rev, "--", self.path],
                                cwd=self.cwd, capture_output=True, timeout=5)
         except (OSError, subprocess.TimeoutExpired):
             pass
@@ -884,7 +891,7 @@ class Doc:
                 lines.append(Line(segs, num=new))
                 old += 1
                 new += 1
-        return lines or [Line([("No changes against HEAD", DIM)])]
+        return lines or [Line([(f"No changes against {self.rev_name}", DIM)])]
 
     def lines(self, width):
         """The document as display lines for a text area `width` columns wide."""
@@ -935,7 +942,7 @@ class Doc:
 
     def mode_name(self):
         if self.show_diff:
-            return "Diff"
+            return "Diff" if self.rev == "HEAD" else f"Diff vs {self.rev_name}"
         if self.buffer_shown():
             return "Editing" if self.editing else ""
         if self.type == "markdown":
@@ -1898,6 +1905,9 @@ class App:
                 msg = self.inbox.get_nowait()
             except queue.Empty:
                 return
+            if msg.get("op") == "base":
+                self.set_base(msg)
+                continue
             path = msg.get("path")
             if not path:
                 continue
@@ -1918,6 +1928,32 @@ class App:
                 self.rex("block", "focus", os.environ.get("REX_BLOCK", ""))
             if msg.get("op") == "edit":
                 self.start_edit(self.doc())
+
+    def set_base(self, msg):
+        """The tree now compares with another revision: move open files under its root to it."""
+        root = msg.get("root") or ""
+        rev, name, files = msg.get("rev") or "HEAD", msg.get("rev_name") or "HEAD", msg.get("files")
+        for d in self.docs:
+            if not d.path.startswith(root.rstrip("/") + "/") or d.rev == rev:
+                continue
+            d.rev, d.rev_name = rev, name
+            if files is not None:
+                d.kind = files.get(d.path)
+                if d.kind is None:
+                    d.diff = None
+                elif d.kind == "unversioned":
+                    d.diff = ["git", "diff", "--no-index", "--", "/dev/null", d.path]
+                else:
+                    d.diff = ["git", "diff", "-M", rev, "--", d.path]
+            if d.show_diff and not d.diff:
+                d.show_diff = False
+            # A restart rebuilds tabs from their message: keep it in step.
+            d.msg = {**d.msg, "rev": msg.get("rev"), "rev_name": msg.get("rev_name"),
+                     "kind": d.kind, "diff": d.diff}
+            if d.ed:
+                d.ed.base = d.head_lines()  # unsaved edits stay; their marks move
+            d.reload()
+        self.dirty = True
 
     # -- actions -------------------------------------------------------------
 
@@ -2318,7 +2354,7 @@ class App:
             self.cur = min(int(ev), len(self.docs)) - 1
         elif act == "diff" and d:
             if not d.diff:
-                self.say("No changes against HEAD")
+                self.say(f"No changes against {d.rev_name}")
             else:
                 d.show_diff = not d.show_diff
                 d.reload()

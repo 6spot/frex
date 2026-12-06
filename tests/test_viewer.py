@@ -221,5 +221,61 @@ class Editing(unittest.TestCase):
             self.assertNotIn("changed elsewhere", f.read())
 
 
+@unittest.skipIf(shutil.which("git") is None, "needs git")
+class BranchBase(unittest.TestCase):
+    """The tree switches to branch mode: open files compare with the merge-base."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="frex-test-")
+        self.path = os.path.join(self.dir, "app.py")
+
+        def g(*args):
+            return subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args], cwd=self.dir,
+                                  check=True, capture_output=True, text=True).stdout.strip()
+
+        with open(self.path, "w") as f:
+            f.write("a = 1\nb = 2\n")
+        g("init", "-q", "-b", "main")
+        g("add", ".")
+        g("commit", "-qm", "init")
+        g("checkout", "-q", "-b", "feature")
+        with open(self.path, "w") as f:
+            f.write("a = 1\nb = 3\nc = 4\n")
+        g("commit", "-qam", "feature")  # committed: nothing against HEAD
+        self.mb = g("merge-base", "HEAD", "main")
+        self.app = v.App(os.path.join(self.dir, "viewer.sock"))
+        self.app.size = lambda: (80, 24, 8, 16)
+        self.app.rex = lambda *a: True
+        self.app.write = lambda s: None
+        self.app.docs.append(v.Doc({"path": self.path, "cwd": self.dir, "mode": "view"}))
+        self.doc = self.app.docs[0]
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_moves_to_merge_base_and_back(self):
+        d = self.doc
+        self.assertEqual((d.rev, d.gutter_marks(3), d.diff), ("HEAD", {}, None))
+        self.app.set_base({"op": "base", "root": self.dir, "rev": self.mb, "rev_name": "main",
+                           "files": {self.path: "modified"}})
+        self.assertEqual(d.rev_name, "main")
+        self.assertEqual(d.gutter_marks(3), {2: "mod", 3: "mod"})
+        d.show_diff = True
+        d.reload()
+        text = "".join(t for line in d.diff_lines() for t, _ in line.segs)
+        self.assertIn("c = 4", text)
+        self.app.set_base({"op": "base", "root": self.dir, "rev": None, "rev_name": None, "files": {}})
+        self.assertEqual((d.rev, d.diff, d.show_diff), ("HEAD", None, False))
+        self.assertEqual(d.msg["rev"], None)  # what a restart rebuilds the tab from
+
+    def test_unsaved_edits_survive(self):
+        self.app.start_edit(self.doc)
+        self.doc.ed.type("X")
+        self.app.set_base({"op": "base", "root": self.dir, "rev": self.mb, "rev_name": "main",
+                           "files": {self.path: "modified"}})
+        self.assertTrue(self.doc.ed.dirty)
+        self.assertEqual(self.doc.ed.base, ["a = 1", "b = 2"])
+
+
 if __name__ == "__main__":
     unittest.main()
