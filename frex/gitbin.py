@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 
-def _real_git():
+def _real_git() -> str:
     # /usr/bin/git on macOS is an xcrun shim that adds ~25-35 ms to every call.
     # Only when it's the git your PATH finds: a Homebrew or other git ahead of
     # it is the one you chose, and runs as is.

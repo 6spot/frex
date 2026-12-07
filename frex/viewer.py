@@ -65,7 +65,7 @@ except ImportError:  # still works, without highlighting
 # IntelliJ "New UI" dark.
 
 
-def rgb(h):
+def rgb(h: str) -> tuple:
     return int(h[1:3], 16), int(h[3:5], 16), int(h[5:7], 16)
 
 
@@ -116,15 +116,15 @@ C = {}
 SYNTAX = DARK_SYNTAX
 
 
-def mix(a, b, t):
+def mix(a: tuple, b: tuple, t: float) -> tuple:
     return tuple(max(0, min(255, round(x + (y - x) * t))) for x, y in zip(a, b))
 
 
-def luminance(c):
+def luminance(c: tuple) -> float:
     return (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255
 
 
-def set_theme(bg=None, fg=None, light=None):
+def set_theme(bg: "tuple | None" = None, fg: "tuple | None" = None, light: "bool | None" = None) -> bool:
     """Build the palette from the terminal's colours. Returns True if light."""
     global SYNTAX, DIM
     if light is None:
@@ -147,7 +147,7 @@ def set_theme(bg=None, fg=None, light=None):
     return light
 
 
-def parse_color(value):
+def parse_color(value: str) -> "tuple | None":
     """'rgb:ffff/ffff/ffff' (1-4 hex digits per channel) -> (r, g, b)."""
     m = re.match(r"rgba?:([0-9a-fA-F]{1,4})/([0-9a-fA-F]{1,4})/([0-9a-fA-F]{1,4})", value)
     if not m:
@@ -164,7 +164,7 @@ set_theme()
 KEYLOG = os.environ.get("FREX_KEYLOG")  # debug: log raw terminal input here
 
 
-def debug(text):
+def debug(text: str):
     if KEYLOG:
         with open(KEYLOG, "a") as f:
             f.write(f"{time.time():.3f} {text}\n")
@@ -177,7 +177,7 @@ MARKDOWN_EXT = {".md", ".markdown", ".mdown", ".mkd", ".mdx"}
 SAFE = {i: 0x2400 + i for i in range(32) if i not in (9, 10)}
 SAFE[127] = 0x2421
 
-def sgr(st, bg):
+def sgr(st: "St", bg: tuple) -> str:
     key = (st, bg)
     s = _sgr_cache.get(key)
     if s is None:
@@ -196,7 +196,7 @@ def sgr(st, bg):
     return s
 
 
-def _token(name):
+def _token(name: str) -> object:
     """Resolve "String.Doc" through Pygments' aliases (String is Literal.String)."""
     head, *rest = name.split(".")
     t = getattr(Token, head)
@@ -207,7 +207,7 @@ def _token(name):
     return t
 
 
-def token_style(ttype):
+def token_style(ttype: object) -> "St":
     st = _tok_cache.get(ttype)
     if st is None:
         st = PLAIN
@@ -222,21 +222,21 @@ def token_style(ttype):
 # ---------------------------------------------------------------- text width
 
 
-def cw(ch):
+def cw(ch: str) -> int:
     if unicodedata.combining(ch):
         return 0
     return 2 if unicodedata.east_asian_width(ch) in "WF" else 1
 
 
-def strw(s):
+def strw(s: str) -> int:
     return len(s) if s.isascii() else sum(cw(c) for c in s)
 
 
-def segw(segs):
+def segw(segs: "list | tuple") -> int:
     return sum(strw(t) for t, _ in segs)
 
 
-def clip(segs, skip, width):
+def clip(segs: list, skip: int, width: int) -> tuple:
     """Cut `width` columns out of segs, after skipping `skip` columns."""
     out, col, used = [], 0, 0
     for text, st in segs:
@@ -273,7 +273,7 @@ def clip(segs, skip, width):
     return out, used
 
 
-def overlay(segs, ranges, bg):
+def overlay(segs: list, ranges: list, bg: tuple) -> list:
     """Give the columns in `ranges` (char offsets) a background."""
     if not ranges:
         return segs
@@ -295,7 +295,7 @@ def overlay(segs, ranges, bg):
     return out
 
 
-def wrap_words(segs, width, first=(), rest=()):
+def wrap_words(segs: list, width: int, first: tuple = (), rest: tuple = ()) -> list:
     """Word-wrap segments to `width`, with prefixes for the first and later lines."""
     width = max(4, width)
     lines, cur = [], list(first)
@@ -330,7 +330,7 @@ def wrap_words(segs, width, first=(), rest=()):
     return lines
 
 
-def wrap_chars(segs, width):
+def wrap_chars(segs: list, width: int) -> list:
     if width <= 0:
         return [segs]
     total = segw(segs)
@@ -350,7 +350,7 @@ EXTRA_LEXERS = {
 }
 
 
-def lexer_for(path=None, lang=None):
+def lexer_for(path: "str | None" = None, lang: "str | None" = None) -> object:
     if lex is None:
         return None
     opts = dict(stripnl=False, stripall=False, ensurenl=False)
@@ -370,7 +370,7 @@ def lexer_for(path=None, lang=None):
     return None
 
 
-def highlight(text, lexer):
+def highlight(text: str, lexer: object) -> list:
     """Split text into lines of (text, style) segments."""
     if lexer is None or len(text) > HIGHLIGHT_LIMIT:
         return [[(ln, PLAIN)] if ln else [] for ln in text.split("\n")]
@@ -386,7 +386,7 @@ def highlight(text, lexer):
     return lines
 
 
-def clean(text):
+def clean(text: str) -> str:
     return text.replace("\r\n", "\n").expandtabs(4).translate(SAFE)
 
 
@@ -396,7 +396,7 @@ def clean(text):
 class Line:
     __slots__ = ("segs", "bg", "mark", "num")
 
-    def __init__(self, segs, bg=None, mark=None, num=None):
+    def __init__(self, segs: list, bg: "tuple | None" = None, mark: "str | None" = None, num: "int | None" = None):
         self.segs, self.bg, self.mark, self.num = segs, bg, mark, num
 
 
@@ -417,14 +417,14 @@ MD_LIST = re.compile(r"^(\s*)([-*+]|\d+[.)])\s+(.*)")
 MD_BLOCK = re.compile(r"^\s*(#{1,6}\s|```|~~~|>|([-*+]|\d+[.)])\s|\|)")
 
 
-def md_link(url, base_dir):
+def md_link(url: str, base_dir: str) -> "str | None":
     if re.match(r"^[a-z][a-z0-9+.-]*:", url, re.I):
         return url
     path = url.split("#", 1)[0]
     return "file://" + os.path.normpath(os.path.join(base_dir, path)) if path else None
 
 
-def md_inline(text, base, base_dir):
+def md_inline(text: str, base: "St", base_dir: str) -> list:
     segs, pos = [], 0
     for m in MD_INLINE.finditer(text):
         if m.start() > pos:
@@ -452,7 +452,7 @@ def md_inline(text, base, base_dir):
     return segs
 
 
-def md_cells(row):
+def md_cells(row: str) -> list:
     row = row.strip()
     if row.startswith("|"):
         row = row[1:]
@@ -461,7 +461,7 @@ def md_cells(row):
     return [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", row)]
 
 
-def md_table(rows, width, base_dir):
+def md_table(rows: list, width: int, base_dir: str) -> list:
     head, aligns_row, body = md_cells(rows[0]), md_cells(rows[1]), [md_cells(r) for r in rows[2:]]
     n = max(len(head), *(len(r) for r in body)) if body else len(head)
     aligns = []
@@ -475,7 +475,7 @@ def md_table(rows, width, base_dir):
         widths[widths.index(max(widths))] -= 1
     b = St(fg=C["border"])
 
-    def rule(left, mid, right):
+    def rule(left: str, mid: str, right: str) -> "Line":
         return Line([(left + mid.join("─" * (w + 2) for w in widths) + right, b)])
 
     out = [rule("┌", "┬", "┐")]
@@ -495,7 +495,7 @@ def md_table(rows, width, base_dir):
     return out
 
 
-def md_render(text, width, base_dir):
+def md_render(text: str, width: int, base_dir: str) -> list:
     out, para = [], []
     lines = text.split("\n")
 
@@ -606,7 +606,7 @@ def md_render(text, width, base_dir):
 # ---------------------------------------------------------------- images
 
 
-def png_size(path):
+def png_size(path: str) -> "tuple | None":
     try:
         with open(path, "rb") as f:
             head = f.read(24)
@@ -617,7 +617,7 @@ def png_size(path):
     return struct.unpack(">II", head[16:24])
 
 
-def to_png(path):
+def to_png(path: str) -> "str | None":
     """A PNG of the file, converted with sips or Quick Look (macOS) or ImageMagick if needed."""
     try:
         st = os.stat(path)
@@ -652,7 +652,7 @@ def to_png(path):
     return None
 
 
-def human(n):
+def human(n: float) -> str:
     for unit in ("B", "KB", "MB", "GB"):
         if n < 1024 or unit == "GB":
             return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
@@ -665,7 +665,7 @@ _image_ids = iter(range(1, 1 << 30))
 
 
 class Doc:
-    def __init__(self, msg):
+    def __init__(self, msg: dict):
         self.path = msg["path"]
         self.top = 0
         self.left = 0
@@ -679,7 +679,7 @@ class Doc:
         self.md_preview = False  # Markdown preview was on before editing started
         self.update(msg)
 
-    def update(self, msg):
+    def update(self, msg: dict):
         self.msg = msg
         self.kind = msg.get("kind")
         self.diff = msg.get("diff")
@@ -693,7 +693,7 @@ class Doc:
 
     # -- editing -------------------------------------------------------------
 
-    def open_buffer(self):
+    def open_buffer(self) -> "str | None":
         """Load the file into an edit buffer. Returns an error message, or None."""
         stamp = self.stamp_now()
         try:
@@ -719,7 +719,7 @@ class Doc:
             self.ed.base = self.head_lines()
         return None
 
-    def head_lines(self):
+    def head_lines(self) -> "list | None":
         """The file's lines at the compared revision, or None if git doesn't have it."""
         try:
             r = subprocess.run([GIT, "show", self.rev + ":./" + self.name], cwd=os.path.dirname(self.path),
@@ -731,7 +731,7 @@ class Doc:
         text = r.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
         return (text[:-1] if text.endswith("\n") else text).split("\n")
 
-    def edit_marks(self):
+    def edit_marks(self) -> dict:
         """Gutter marks for the buffer against the compared revision, computed in memory as you type."""
         ed = self.ed
         if ed.base is None:
@@ -757,7 +757,7 @@ class Doc:
         ed.marks = self.edit_marks()
         ed.stale = 0
 
-    def source_row(self, width, at=None):
+    def source_row(self, width: int, at: "int | None" = None) -> int:
         """The file line at display row `at` (default: the top of the view)."""
         if self.type == "markdown" and not self.raw and not self.show_diff:
             return 0
@@ -768,14 +768,14 @@ class Doc:
         return 0
 
     @property
-    def name(self):
+    def name(self) -> str:
         return os.path.basename(self.path)
 
     @property
-    def ext(self):
+    def ext(self) -> str:
         return os.path.splitext(self.path)[1].lower()
 
-    def stamp_now(self):
+    def stamp_now(self) -> "tuple | None":
         try:
             st = os.stat(self.path)
             return st.st_mtime_ns, st.st_size
@@ -818,7 +818,7 @@ class Doc:
         self.tokens = None
         self.marks = None
 
-    def changed_on_disk(self):
+    def changed_on_disk(self) -> bool:
         if time.time() - self.checked < 1:
             return False
         self.checked = time.time()
@@ -839,7 +839,7 @@ class Doc:
 
     # -- content -----------------------------------------------------------
 
-    def gutter_marks(self, count):
+    def gutter_marks(self, count: int) -> dict:
         """Lines changed since the compared revision, like IntelliJ's gutter: {line: add|mod|del}."""
         r = None
         try:
@@ -862,7 +862,7 @@ class Doc:
                     marks[i] = "add" if old == 0 else "mod"
         return marks
 
-    def diff_lines(self):
+    def diff_lines(self) -> list:
         try:
             out = subprocess.run(self.diff, cwd=self.cwd, capture_output=True, timeout=10).stdout
         except (OSError, subprocess.TimeoutExpired):
@@ -896,7 +896,7 @@ class Doc:
                 new += 1
         return lines or [Line([(f"No changes against {self.rev_name}", DIM)])]
 
-    def lines(self, width):
+    def lines(self, width: int) -> list:
         """The document as display lines for a text area `width` columns wide."""
         key = (width, self.show_diff, self.raw, self.wrap)
         if key in self.cache:
@@ -928,10 +928,10 @@ class Doc:
         self.cache[key] = result
         return result
 
-    def buffer_shown(self):
+    def buffer_shown(self) -> bool:
         return self.ed is not None and not self.show_diff
 
-    def max_num(self):
+    def max_num(self) -> int:
         if self.buffer_shown():
             return len(self.ed.lines)
         if self.show_diff:
@@ -940,10 +940,10 @@ class Doc:
             return max([l.num or 0 for l in self._diff] + [1])
         return self.text.count("\n") + 1 if self.text is not None else 1
 
-    def numbered(self):
+    def numbered(self) -> bool:
         return not (self.type == "markdown" and not self.raw) or self.show_diff or self.buffer_shown()
 
-    def mode_name(self):
+    def mode_name(self) -> str:
         if self.show_diff:
             return "Diff" if self.rev == "HEAD" else f"Diff vs {self.rev_name}"
         if self.buffer_shown():
@@ -952,14 +952,14 @@ class Doc:
             return "Source" if self.raw else "Preview"
         return {"image": "Image", "binary": "Binary"}.get(self.type, "")
 
-    def language(self):
+    def language(self) -> str:
         if self.type == "image":
             return self.ext[1:].upper()
         if self.lexer is not None:
             return self.lexer.name
         return "Markdown" if self.type == "markdown" else "Text" if self.type == "text" else ""
 
-    def prepare_image(self):
+    def prepare_image(self) -> tuple:
         if self.gfx is None:
             png = to_png(self.path)
             size = png_size(png) if png else None
@@ -975,12 +975,12 @@ COLON_INDENT = {"Python", "Python 2.x", "YAML", "Nim", "CoffeeScript", "Cython",
 _versions = [0]
 
 
-def next_version():
+def next_version() -> int:
     _versions[0] += 1
     return _versions[0]
 
 
-def chw(ch, col):
+def chw(ch: str, col: int) -> int:
     """Display width of `ch` drawn at column `col`."""
     if ch == "\t":
         return TAB_STOP - col % TAB_STOP
@@ -989,7 +989,7 @@ def chw(ch, col):
     return cw(ch)
 
 
-def to_col(s, i):
+def to_col(s: str, i: int) -> int:
     """Display column of index `i` in `s`."""
     if s.isascii() and "\t" not in s:
         return min(i, len(s))
@@ -999,7 +999,7 @@ def to_col(s, i):
     return c
 
 
-def from_col(s, col):
+def from_col(s: str, col: int) -> int:
     """Index of the character at display column `col` (len(s) past the end)."""
     c = 0
     for i, ch in enumerate(s):
@@ -1010,7 +1010,7 @@ def from_col(s, col):
     return len(s)
 
 
-def doff(s, i):
+def doff(s: str, i: int) -> int:
     """Offset of index `i` of `s` in its expanded (display) string."""
     if "\t" not in s:
         return i
@@ -1022,7 +1022,7 @@ def doff(s, i):
     return n
 
 
-def expand(segs):
+def expand(segs: list) -> list:
     """Raw text segments -> display segments: tabs to spaces, controls to pictures."""
     out, col = [], 0
     for text, st in segs:
@@ -1048,11 +1048,11 @@ def expand(segs):
     return out
 
 
-def is_word(ch):
+def is_word(ch: str) -> bool:
     return ch.isalnum() or ch == "_"
 
 
-def detect_indent(lines):
+def detect_indent(lines: list) -> str:
     """The file's indent unit: a tab, or 2, 4 or 8 spaces (4 when unsure)."""
     tabs = spaces = 0
     widths = set()
@@ -1068,7 +1068,7 @@ def detect_indent(lines):
     return " " * (small if small in (2, 4, 8) else 4)
 
 
-def comment_prefix(lexer):
+def comment_prefix(lexer: object) -> "str | None":
     """The line comment for a language, or None."""
     if lexer is None:
         return None
@@ -1095,11 +1095,11 @@ COPY_CMDS = (["pbcopy"], ["wl-copy"], ["xclip", "-selection", "clipboard"], ["xs
 PASTE_CMDS = (["pbpaste"], ["wl-paste", "-n"], ["xclip", "-selection", "clipboard", "-o"], ["xsel", "-ob"])
 
 
-def osc52(text):
+def osc52(text: str) -> str:
     return "\x1b]52;c;" + base64.b64encode(text.encode("utf-8")).decode() + "\x1b\\"
 
 
-def clipboard_set(text):
+def clipboard_set(text: str):
     for cmd in COPY_CMDS:
         if shutil.which(cmd[0]):
             try:
@@ -1109,7 +1109,7 @@ def clipboard_set(text):
             return
 
 
-def clipboard_get():
+def clipboard_get() -> str:
     for cmd in PASTE_CMDS:
         if shutil.which(cmd[0]):
             try:
@@ -1127,7 +1127,7 @@ class Buffer:
     wide characters) are worked out only when drawing and moving vertically.
     """
 
-    def __init__(self, text, lexer=None):
+    def __init__(self, text: str, lexer: object = None):
         self.crlf = "\r\n" in text and text.count("\r\n") * 2 >= text.count("\n")
         if self.crlf:
             text = text.replace("\r\n", "\n")
@@ -1150,28 +1150,28 @@ class Buffer:
         self.conflict = False
 
     @property
-    def dirty(self):
+    def dirty(self) -> bool:
         return self.version != self.saved
 
-    def text(self):
+    def text(self) -> str:
         return "\n".join(self.lines)
 
-    def selection(self):
+    def selection(self) -> "tuple | None":
         if self.anchor is None or self.anchor == (self.row, self.col):
             return None
         return tuple(sorted([self.anchor, (self.row, self.col)]))
 
-    def get(self, a, b):
+    def get(self, a: tuple, b: tuple) -> str:
         (r1, c1), (r2, c2) = a, b
         if r1 == r2:
             return self.lines[r1][c1:c2]
         return "\n".join([self.lines[r1][c1:]] + self.lines[r1 + 1:r2] + [self.lines[r2][:c2]])
 
-    def selected_text(self):
+    def selected_text(self) -> str:
         s = self.selection()
         return self.get(*s) if s else ""
 
-    def sel_rows(self):
+    def sel_rows(self) -> tuple:
         """First and last row touched by the selection (or the caret's row)."""
         s = self.selection()
         if not s:
@@ -1183,7 +1183,7 @@ class Buffer:
 
     # -- undo ----------------------------------------------------------------
 
-    def snapshot(self, kind=None):
+    def snapshot(self, kind: "str | None" = None):
         """Call before a change. Runs of typing or deleting undo together."""
         now = time.time()
         if not (kind and kind == self.last and now - self.last_at < 1.5):
@@ -1194,7 +1194,7 @@ class Buffer:
         self.version = next_version()
         self.stale = now
 
-    def _swap(self, src, dst):
+    def _swap(self, src: list, dst: list) -> bool:
         if not src:
             return False
         dst.append((list(self.lines), self.row, self.col, self.version))
@@ -1204,15 +1204,15 @@ class Buffer:
         self.stale = time.time()
         return True
 
-    def undo_(self):
+    def undo_(self) -> bool:
         return self._swap(self.undo, self.redo)
 
-    def redo_(self):
+    def redo_(self) -> bool:
         return self._swap(self.redo, self.undo)
 
     # -- moving --------------------------------------------------------------
 
-    def move_to(self, row, col, select=False, keep_goal=False):
+    def move_to(self, row: int, col: int, select: bool = False, keep_goal: bool = False):
         if select:
             if self.anchor is None:
                 self.anchor = (self.row, self.col)
@@ -1223,7 +1223,7 @@ class Buffer:
         if not keep_goal:
             self.goal = None
 
-    def vertical(self, n, select=False):
+    def vertical(self, n: int, select: bool = False):
         if self.goal is None:
             self.goal = to_col(self.lines[self.row], self.col)
         row = max(0, min(self.row + n, len(self.lines) - 1))
@@ -1233,7 +1233,7 @@ class Buffer:
             col = from_col(self.lines[row], self.goal)
         self.move_to(row, col, select, keep_goal=True)
 
-    def horizontal(self, n, select=False, word=False):
+    def horizontal(self, n: int, select: bool = False, word: bool = False) -> None:
         s = self.selection()
         if s and not select and not word:  # collapse the selection to that side
             return self.move_to(*(s[0] if n < 0 else s[1]))
@@ -1251,7 +1251,7 @@ class Buffer:
             r, c = r + 1, 0
         self.move_to(r, c, select)
 
-    def word_left(self, r, c):
+    def word_left(self, r: int, c: int) -> tuple:
         if c == 0:
             return (r - 1, len(self.lines[r - 1])) if r > 0 else (r, c)
         s = self.lines[r]
@@ -1263,7 +1263,7 @@ class Buffer:
                 c -= 1
         return r, c
 
-    def word_right(self, r, c):
+    def word_right(self, r: int, c: int) -> tuple:
         s = self.lines[r]
         if c == len(s):
             return (r + 1, 0) if r + 1 < len(self.lines) else (r, c)
@@ -1275,20 +1275,20 @@ class Buffer:
                 c += 1
         return r, c
 
-    def home(self, select=False):
+    def home(self, select: bool = False):
         """To the first non-blank character, then to the line start."""
         s = self.lines[self.row]
         first = len(s) - len(s.lstrip())
         self.move_to(self.row, 0 if self.col == first else first, select)
 
-    def end(self, select=False):
+    def end(self, select: bool = False):
         self.move_to(self.row, len(self.lines[self.row]), select)
 
     def select_all(self):
         self.anchor = (0, 0)
         self.row, self.col = len(self.lines) - 1, len(self.lines[-1])
 
-    def select_word(self, r, c):
+    def select_word(self, r: int, c: int):
         s = self.lines[r]
         a = b = c
         if c < len(s) and is_word(s[c]) or c > 0 and is_word(s[c - 1]):
@@ -1303,13 +1303,13 @@ class Buffer:
 
     # -- changing ------------------------------------------------------------
 
-    def delete(self, a, b):
+    def delete(self, a: tuple, b: tuple):
         (r1, c1), (r2, c2) = a, b
         self.lines[r1:r2 + 1] = [self.lines[r1][:c1] + self.lines[r2][c2:]]
         self.row, self.col = r1, c1
         self.anchor = self.goal = None
 
-    def insert(self, text):
+    def insert(self, text: str):
         """Insert at the caret, replacing the selection. No undo snapshot."""
         s = self.selection()
         if s:
@@ -1326,7 +1326,7 @@ class Buffer:
             self.col = len(parts[-1])
         self.anchor = self.goal = None
 
-    def type(self, text):
+    def type(self, text: str):
         self.snapshot("type" if len(text) == 1 else None)  # a run of typing undoes as one
         self.insert(text)
 
@@ -1349,7 +1349,7 @@ class Buffer:
         self.row, self.col = self.row + 1, len(indent + extra)
         self.anchor = self.goal = None
 
-    def backspace(self, word=False):
+    def backspace(self, word: bool = False) -> None:
         s = self.selection()
         if s:
             self.snapshot()
@@ -1368,7 +1368,7 @@ class Buffer:
         self.snapshot("del")
         self.delete(a, (r, c))
 
-    def delete_forward(self, word=False):
+    def delete_forward(self, word: bool = False) -> None:
         s = self.selection()
         if s:
             self.snapshot()
@@ -1400,14 +1400,14 @@ class Buffer:
             self.snapshot()
             self.delete((self.row, 0), (self.row, self.col))
 
-    def shift_col(self, r, at, delta):
+    def shift_col(self, r: int, at: int, delta: int):
         """Keep the caret and anchor in place when row `r` changes at `at`."""
         if self.row == r and self.col >= at:
             self.col = max(at, self.col + delta)
         if self.anchor and self.anchor[0] == r and self.anchor[1] >= at:
             self.anchor = (r, max(at, self.anchor[1] + delta))
 
-    def indent(self, out=False):
+    def indent(self, out: bool = False) -> None:
         """Tab and Shift+Tab: indent at the caret, or (un)indent the selected lines."""
         s = self.selection()
         if not s and not out:
@@ -1430,7 +1430,7 @@ class Buffer:
                 self.lines[r] = self.unit + line
                 self.shift_col(r, 0, len(self.unit))
 
-    def move_lines(self, n):
+    def move_lines(self, n: int):
         """Alt+Shift+Up/Down: move the current or selected lines."""
         r1, r2 = self.sel_rows()
         if n < 0 and r1 == 0 or n > 0 and r2 == len(self.lines) - 1:
@@ -1456,7 +1456,7 @@ class Buffer:
             self.lines.insert(self.row + 1, self.lines[self.row])
             self.row += 1
 
-    def toggle_comment(self, prefix):
+    def toggle_comment(self, prefix: str):
         r1, r2 = self.sel_rows()
         rows = [r for r in range(r1, r2 + 1) if self.lines[r].strip()]
         if not rows:
@@ -1493,13 +1493,13 @@ class CodeWatch:
         self.stamp = self._stamp()
         self.next = 0
 
-    def _stamp(self):
+    def _stamp(self) -> "int | None":
         try:
             return os.stat(self.path).st_mtime_ns
         except OSError:
             return None
 
-    def ready(self):
+    def ready(self) -> bool:
         if time.time() < self.next:
             return False
         self.next = time.time() + 2
@@ -1517,19 +1517,19 @@ class CodeWatch:
 
 # ---------------------------------------------------------------- socket
 
-def viewer_socket(block_id):
+def viewer_socket(block_id: str) -> str:
     """Where the viewer in `block_id` listens. Must match tree.py."""
     digest = hashlib.sha1(block_id.encode()).hexdigest()[:12]
     return os.path.join(tempfile.gettempdir(), f"frex-{digest}.sock")
 
 
-def tree_socket(block_id):
+def tree_socket(block_id: str) -> str:
     """Where the tree in `block_id` listens. Must match tree.py."""
     digest = hashlib.sha1(block_id.encode()).hexdigest()[:12]
     return os.path.join(tempfile.gettempdir(), f"frex-tree-{digest}.sock")
 
 
-def tell(path, msg):
+def tell(path: str, msg: dict):
     """Send one message to a socket, in the background; never blocks the UI."""
     def send():
         try:
@@ -1542,7 +1542,7 @@ def tell(path, msg):
     threading.Thread(target=send, daemon=True).start()
 
 
-def serve(path, out, wake):
+def serve(path: str, out: queue.Queue, wake: int):
     try:
         os.unlink(path)
     except FileNotFoundError:
@@ -1615,7 +1615,7 @@ CSI_MOD = re.compile(r"\[(\d*);(\d+)(?::\d+)?([A-HPQRS~])$")
 CSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1bO[@-~]")
 
 
-def key_name(mods, base):
+def key_name(mods: int, base: str) -> str:
     """kitty modifier value + key -> "ctrl+alt+shift+cmd+key" (in that order)."""
     bits = mods - 1
     if base == "space" and not bits & ~1:
@@ -1628,7 +1628,7 @@ STRING_END = re.compile(r"\x07|\x1b\\")
 OSC = re.compile(r"\x1b\](\d+);([^\x07\x1b]*)(?:\x07|\x1b\\)")
 
 
-def parse_keys(buf):
+def parse_keys(buf: str) -> tuple:
     """Split terminal input into events. Returns (events, unparsed tail)."""
     events, i = [], 0
     while i < len(buf):
@@ -1729,12 +1729,12 @@ HELP_EDIT = [
 
 # ---------------------------------------------------------------- $EDITOR
 
-def user_editor():
+def user_editor() -> str:
     """Your editor, if you've set one: $VISUAL, then $EDITOR (git's order)."""
     return (os.environ.get("VISUAL") or os.environ.get("EDITOR") or "").strip()
 
 
-def external_editor():
+def external_editor() -> str:
     """The editor e and Enter use instead of the built-in one, or "".
 
     Opt-in: external_editor = true in setup{} (FREX_EXTERNAL_EDITOR=1), and
@@ -1752,7 +1752,7 @@ COLON_LINE = {"hx", "helix", "subl", "zed", "mate"}
 GOTO_LINE = {"code", "code-insiders", "codium", "cursor", "windsurf"}
 
 
-def editor_args(editor, path, line):
+def editor_args(editor: str, path: str, line: int) -> list:
     """The arguments after the editor command to open `path` at `line`."""
     try:
         word = shlex.split(editor)[0]
@@ -1770,7 +1770,7 @@ def editor_args(editor, path, line):
 
 
 class App:
-    def __init__(self, sock, height=None):
+    def __init__(self, sock: str, height: "float | None" = None):
         self.sock = sock
         self.keys = keys.KeyMap("viewer")
         self.height = height
@@ -1810,7 +1810,7 @@ class App:
 
     # -- terminal ----------------------------------------------------------
 
-    def write(self, s):
+    def write(self, s: "str | bytes"):
         self.out.write(s.encode("utf-8", "replace") if isinstance(s, str) else s)
 
     def term_on(self):
@@ -1866,7 +1866,7 @@ class App:
         self.write(self.COLOR_QUERY)
         self.out.flush()
 
-    def theme_event(self, ev, redraw=True):
+    def theme_event(self, ev: "str | tuple", redraw: bool = True) -> bool:
         """Handle colour replies and scheme changes. True if `ev` was one."""
         if not isinstance(ev, tuple) or ev[0] not in ("osc", "scheme"):
             return False
@@ -1897,7 +1897,7 @@ class App:
                 d.ed.stale = d.ed.stale or 1.0
         self.dirty = True
 
-    def size(self):
+    def size(self) -> tuple:
         try:
             rows, cols, xp, yp = struct.unpack("HHHH", fcntl.ioctl(self.fd, termios.TIOCGWINSZ, b"\0" * 8))
         except OSError:
@@ -1907,7 +1907,7 @@ class App:
         cell_h = yp / rows if yp and rows else 16
         return max(cols, 10), max(rows, 4), cell_w, cell_h
 
-    def on_winch(self, *_):
+    def on_winch(self, *_: object):
         debug("SIGWINCH")
         self.resized = True
         try:
@@ -1917,17 +1917,17 @@ class App:
 
     # -- helpers -----------------------------------------------------------
 
-    def doc(self):
+    def doc(self) -> "Doc | None":
         return self.docs[self.cur] if self.docs else None
 
-    def say(self, text):
+    def say(self, text: str):
         self.msg, self.msg_at = text, time.time()
         self.dirty = True
 
-    def body_rows(self):
+    def body_rows(self) -> int:
         return self.size()[1] - 2
 
-    def geometry(self, d):
+    def geometry(self, d: "Doc | None") -> tuple:
         """(gutter width, text width) for the body."""
         cols = self.size()[0]
         if d is None or not d.numbered() or d.type in ("image", "binary"):
@@ -1936,7 +1936,7 @@ class App:
             gw = len(str(d.max_num())) + 4
         return gw, max(10, cols - gw - 1)
 
-    def rex(self, *args):
+    def rex(self, *args: str) -> bool:
         rex, me = shutil.which("rex"), os.environ.get("REX_BLOCK")
         if rex and me:
             subprocess.Popen([rex, *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -2012,7 +2012,7 @@ class App:
         if path and self.tree_block:
             tell(tree_socket(self.tree_block), {"op": "reveal", "path": path})
 
-    def set_base(self, msg):
+    def set_base(self, msg: dict):
         """The tree now compares with another revision: move open files under its root to it."""
         root = msg.get("root") or ""
         rev, name, files = msg.get("rev") or "HEAD", msg.get("rev_name") or "HEAD", msg.get("files")
@@ -2040,7 +2040,7 @@ class App:
 
     # -- actions -------------------------------------------------------------
 
-    def go_to_line(self, d, line):
+    def go_to_line(self, d: "Doc", line: int):
         if d.type == "markdown" and not d.raw and not d.ed:
             d.raw = True  # rendered Markdown has no line numbers
         d.show_diff = False
@@ -2050,7 +2050,7 @@ class App:
             d.ed.home()
         d.top = max(0, line - 1 - self.body_rows() // 3)
 
-    def close(self, i=None, force=False):
+    def close(self, i: "int | None" = None, force: bool = False):
         i = self.cur if i is None else i
         if not self.docs:
             return
@@ -2058,7 +2058,7 @@ class App:
         if d.ed and d.ed.dirty and not force:
             self.cur = i
 
-            def answer(a):
+            def answer(a: str):
                 if a == "y" and self.save(d) or a == "n":
                     if d in self.docs:
                         self.close(self.docs.index(d), force=True)
@@ -2070,24 +2070,24 @@ class App:
         if self.cur >= len(self.docs) or i < self.cur:
             self.cur = max(0, self.cur - 1)
 
-    def request_quit(self):
+    def request_quit(self) -> "bool | None":
         n = sum(1 for d in self.docs if d.ed and d.ed.dirty)
         if not n:
             return False
 
-        def answer(a):
+        def answer(a: str):
             self.quitting = a == "y"
         self.confirm = (f"{n} file{'s' if n > 1 else ''} not saved. Close the viewer anyway?   "
                         "y close · esc cancel", answer)
         return None
 
-    def edit(self, d, at=None):
+    def edit(self, d: "Doc | None", at: "tuple | None" = None) -> None:
         """e, Enter, the tree's e: your $EDITOR if you opted in, else the editor here."""
         if d is not None and external_editor():
             return self.external_edit(at)
         self.start_edit(d, at)
 
-    def external_edit(self, at=None):
+    def external_edit(self, at: "tuple | None" = None) -> None:
         """Hand the file to $EDITOR in this pane, at the line you're on; reload after."""
         d = self.doc()
         if not d or d.type in ("image", "binary"):
@@ -2116,7 +2116,7 @@ class App:
             self.move_cursor(0)  # clamps it and scrolls it into view
         self.dirty = True
 
-    def start_edit(self, d, at=None):
+    def start_edit(self, d: "Doc | None", at: "tuple | None" = None) -> None:
         """Edit `d` here. `at` is (row, display column) to put the caret at."""
         if d is None:
             return
@@ -2141,7 +2141,7 @@ class App:
         d.ed.stale = d.ed.stale or 1.0
         self.ensure_visible(d)
 
-    def stop_edit(self, d):
+    def stop_edit(self, d: "Doc"):
         d.editing = False
         if d.ed:
             d.cursor = d.ed.row  # the view's highlight carries on from the caret
@@ -2152,13 +2152,13 @@ class App:
                 d.raw = d.md_preview = False
                 d.top = 0
 
-    def save(self, d, force=False):
+    def save(self, d: "Doc", force: bool = False) -> bool:
         """Write the buffer. Asks first if the file changed on disk. True if saved."""
         ed = d.ed
         if ed is None:
             return False
         if not force and d.stamp is not None and d.stamp_now() != d.stamp:
-            def answer(a):
+            def answer(a: str):
                 if a == "y":
                     self.save(d, force=True)
             self.confirm = (f"{d.name} changed on disk. Overwrite it?   y overwrite · esc cancel", answer)
@@ -2181,7 +2181,7 @@ class App:
         self.say(f"Saved {d.name}")
         return True
 
-    def copy(self, d, cut=False):
+    def copy(self, d: "Doc", cut: bool = False):
         ed = d.ed
         text = ed.selected_text()
         whole = not text
@@ -2202,7 +2202,7 @@ class App:
             ed.lines[0] = ""
             ed.move_to(0, 0)
 
-    def paste(self, d, text):
+    def paste(self, d: "Doc", text: str):
         if not text:
             return
         ed = d.ed
@@ -2215,7 +2215,7 @@ class App:
         else:
             ed.insert(text)
 
-    def ensure_visible(self, d):
+    def ensure_visible(self, d: "Doc"):
         """Scroll so the caret is on screen."""
         ed = d.ed
         h = self.body_rows()
@@ -2230,13 +2230,13 @@ class App:
         elif c >= d.left + tw - 1:
             d.left = c - tw + min(8, tw // 2)
 
-    def total(self, d):
+    def total(self, d: "Doc") -> int:
         """How many rows the current tab's content has."""
         if d.buffer_shown():
             return len(d.ed.lines)
         return len(d.lines(self.geometry(d)[1]))
 
-    def move_cursor(self, n):
+    def move_cursor(self, n: int):
         """Move the view's highlighted line, scrolling to keep it on screen."""
         d = self.doc()
         if not d:
@@ -2248,13 +2248,13 @@ class App:
         elif d.cursor >= d.top + h:
             d.top = d.cursor - h + 1
 
-    def scroll(self, n):
+    def scroll(self, n: int):
         d = self.doc()
         if not d:
             return
         d.top = max(0, min(d.top + n, max(0, self.total(d) - self.body_rows())))
 
-    def find(self, step=1):
+    def find(self, step: int = 1) -> None:
         d = self.doc()
         if not d or not self.query:
             return
@@ -2272,7 +2272,7 @@ class App:
                 return
         self.say(f"Not found: {self.query}")
 
-    def find_in_buffer(self, d, step):
+    def find_in_buffer(self, d: "Doc", step: int):
         """Select the next match after the caret (or before it)."""
         ed, q = d.ed, self.query.lower()
         s = ed.selection()
@@ -2365,7 +2365,7 @@ class App:
         os.execv(sys.executable, [sys.executable, os.path.abspath(__file__),
                                   "--socket", self.sock, "--restore", path])
 
-    def restore(self, path):
+    def restore(self, path: str):
         try:
             with open(path) as f:
                 state = json.load(f)
@@ -2394,7 +2394,7 @@ class App:
         for msg in state.get("inbox", []):
             self.inbox.put(msg)
 
-    def read_events(self, timeout):
+    def read_events(self, timeout: float) -> list:
         r, _, _ = select.select([self.fd, self.wake_r], [], [], timeout)
         if self.wake_r in r:
             os.read(self.wake_r, 1024)
@@ -2423,7 +2423,7 @@ class App:
 
     # -- keys ------------------------------------------------------------------
 
-    def handle(self, ev):
+    def handle(self, ev: "str | tuple") -> "bool | None":
         if self.confirm is not None:
             return self.handle_confirm(ev)
         if self.prompt is not None:
@@ -2524,7 +2524,7 @@ class App:
             self.help = True
         return None
 
-    def edit_key(self, d, ev):
+    def edit_key(self, d: "Doc", ev: str) -> "bool | None":
         """A key while editing. Names come from parse_keys: ctrl+alt+shift+cmd+key."""
         ed = d.ed
         shift = "shift+" in ev
@@ -2615,7 +2615,7 @@ class App:
         self.ensure_visible(d)
         return None
 
-    def handle_prompt(self, ev):
+    def handle_prompt(self, ev: "str | tuple") -> "bool | None":
         if ev == "enter":
             self.query, self.prompt = self.prompt, None
             self.find(1)
@@ -2629,7 +2629,7 @@ class App:
             self.prompt += ev
         return None
 
-    def handle_confirm(self, ev):
+    def handle_confirm(self, ev: "str | tuple") -> "bool | None":
         if isinstance(ev, tuple):
             return None
         if ev in ("esc", "ctrl+c") or len(ev) == 1 and ev.lower() in "yn":
@@ -2641,7 +2641,7 @@ class App:
 
     # -- mouse -----------------------------------------------------------------
 
-    def text_hit(self, d, x, y):
+    def text_hit(self, d: "Doc", x: int, y: int) -> "tuple | None":
         """(row, display column) in the file under a click, for edit buffers and plain text."""
         gw, _ = self.geometry(d)
         plain = not d.show_diff and not d.wrap and (d.type == "text" or d.type == "markdown" and d.raw)
@@ -2649,7 +2649,7 @@ class App:
             return d.top + y - 1, max(0, x - gw) + d.left
         return None
 
-    def mouse(self, b, x, y, press):
+    def mouse(self, b: int, x: int, y: int, press: bool) -> "bool | None":
         cols, rows, _, _ = self.size()
         d = self.doc()
         motion = bool(b & 32)
@@ -2757,7 +2757,7 @@ class App:
         self.write("".join(out))
         self.out.flush()
 
-    def row(self, y, segs, bg, cols):
+    def row(self, y: int, segs: list, bg: tuple, cols: int) -> str:
         """One full-width row: segs clipped to cols, the rest filled with bg."""
         segs, used = clip(segs, 0, cols)
         parts = [f"\x1b[{y + 1};1H"]
@@ -2770,7 +2770,7 @@ class App:
             parts.append(sgr(PLAIN, bg) + " " * (cols - used))
         return "".join(parts)
 
-    def draw_tabs(self, cols):
+    def draw_tabs(self, cols: int) -> str:
         bar = C["bar"]
         self.tab_hits = []
         if not self.docs:
@@ -2813,7 +2813,7 @@ class App:
             segs.append((hint, St(fg=C["dim"], bg=bar)))
         return self.row(0, segs, bar, cols)
 
-    def draw_body(self, d, cols, rows):
+    def draw_body(self, d: "Doc", cols: int, rows: int) -> list:
         gw, tw = self.geometry(d)
         lines = d.lines(tw)
         h = rows - 2
@@ -2872,10 +2872,10 @@ class App:
             out.append(self.row(r + 1, segs, bg, cols))
         return out
 
-    def draw_blank_body(self, cols, rows):
+    def draw_blank_body(self, cols: int, rows: int) -> list:
         return [self.row(r + 1, [], C["bg"], cols) for r in range(rows - 2)]
 
-    def draw_editor(self, d, cols, rows):
+    def draw_editor(self, d: "Doc", cols: int, rows: int) -> list:
         """The edit buffer: caret line, selection, find matches, live marks."""
         ed = d.ed
         gw, tw = self.geometry(d)
@@ -2938,7 +2938,7 @@ class App:
             out.append(self.row(r + 1, segs, bg, cols))
         return out
 
-    def draw_message(self, cols, rows, msgs):
+    def draw_message(self, cols: int, rows: int, msgs: list) -> list:
         out = self.draw_blank_body(cols, rows)
         y0 = 1 + (rows - 2 - len(msgs)) // 2
         for k, (text, st) in enumerate(msgs):
@@ -2946,12 +2946,12 @@ class App:
             out[y0 - 1 + k] = self.row(y0 + k, [(" " * x, PLAIN), (text, st)], C["bg"], cols)
         return out
 
-    def draw_empty(self, cols, rows):
+    def draw_empty(self, cols: int, rows: int) -> list:
         return self.draw_message(cols, rows, [
             ("No files are open", St(fg=C["fg"])),
             ("Press Enter on a file in the tree", DIM)])
 
-    def place_image(self, d, cols, rows, cell_w, cell_h):
+    def place_image(self, d: "Doc", cols: int, rows: int, cell_w: float, cell_h: float) -> "str | None":
         img_id, png, w, h = d.prepare_image()
         out = []
         if not d.gfx_sent:
@@ -2977,7 +2977,7 @@ class App:
         self.placed = img_id
         return "".join(out)
 
-    def draw_status(self, d, cols, rows):
+    def draw_status(self, d: "Doc | None", cols: int, rows: int) -> str:
         bar = C["bar"]
         y = rows - 1
         if self.confirm is not None:
@@ -3030,7 +3030,7 @@ class App:
         return self.row(y, left + [(" " * max(0, space), St(bg=bar)), (right, St(fg=C["bar_fg"], bg=bar))],
                         bar, cols)
 
-    def draw_help(self, cols, rows):
+    def draw_help(self, cols: int, rows: int) -> list:
         d = self.doc()
         editing = bool(d and d.editing and d.buffer_shown())
         keys = HELP_EDIT if editing else self.keys.help()
@@ -3041,7 +3041,7 @@ class App:
         bg, b = C["bar"], St(fg=C["border"], bg=C["bar"])
         out = []
 
-        def line(y, segs):
+        def line(y: int, segs: list):
             segs, used = clip(segs, 0, w)
             body = "".join(sgr(st, bg) + t for t, st in segs) + sgr(PLAIN, bg) + " " * (w - used)
             out.append(f"\x1b[{y + 1};{x0 + 1}H" + body)

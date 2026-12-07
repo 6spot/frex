@@ -1,0 +1,15 @@
+# Lint settings for ruff (https://docs.astral.sh/ruff/). Run: ruff check
+# frex supports Python 3.8 and newer (install.sh checks it).
+target-version = "py38"
+
+[lint]
+# ANN: every function has its parameter and return types written down.
+select = ["ANN"]
+
+[lint.flake8-annotations]
+# A function that returns nothing needs no "-> None".
+suppress-none-returning = true
+
+[lint.per-file-ignores]
+# Tests are plain unittest code; they aren't annotated.
+"tests/*" = ["ANN"]

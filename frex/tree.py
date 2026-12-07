@@ -43,12 +43,12 @@ STATUS_INTERVAL = 2.0
 # ---------------------------------------------------------------- settings
 # View choices that should outlive the pane, such as hiding ignored files.
 
-def settings_path():
+def settings_path() -> str:
     base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
     return os.path.join(base, "frex", "settings.json")
 
 
-def load_settings():
+def load_settings() -> dict:
     try:
         with open(settings_path()) as f:
             data = json.load(f)
@@ -57,7 +57,7 @@ def load_settings():
         return {}
 
 
-def save_settings(**changes):
+def save_settings(**changes: object):
     data = load_settings()
     data.update(changes)
     path = settings_path()
@@ -71,7 +71,7 @@ def save_settings(**changes):
         pass
 
 
-def git(root, *args, timeout=10):
+def git(root: str, *args: str, timeout: float = 10) -> "str | None":
     try:
         r = subprocess.run([GIT, *args], cwd=root, capture_output=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
@@ -79,12 +79,12 @@ def git(root, *args, timeout=10):
     return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
 
 
-def toplevel(path):
+def toplevel(path: str) -> "str | None":
     out = git(path, "rev-parse", "--show-toplevel")
     return out.strip() if out else None
 
 
-def classify(xy):
+def classify(xy: str) -> int:
     if xy == "??":
         return UNVERSIONED
     if xy == "!!":
@@ -100,11 +100,11 @@ def classify(xy):
     return MODIFIED
 
 
-def base_ref(root):
+def base_ref(root: str) -> tuple:
     """The branch to compare with: git config frex.base, else the remote's
     default branch, else main or master. (ref, None), or (None, why not)."""
-    def ok(ref):
-        return ref and git(root, "rev-parse", "--verify", "-q", ref + "^{commit}") is not None
+    def ok(ref: str) -> bool:
+        return bool(ref) and git(root, "rev-parse", "--verify", "-q", ref + "^{commit}") is not None
 
     chosen = (git(root, "config", "--get", "frex.base") or "").strip()
     if chosen:
@@ -116,7 +116,7 @@ def base_ref(root):
     return None, "no main or master branch; set one with git config frex.base"
 
 
-def branch_changes(root, base):
+def branch_changes(root: str, base: str) -> tuple:
     """Files changed since the branch left `base`, like a pull request, plus
     uncommitted work: {repo path: xy}, the merge-base, or an error message."""
     mb = (git(root, "merge-base", "HEAD", base) or "").strip()
@@ -137,7 +137,7 @@ def branch_changes(root, base):
     return files, mb, None
 
 
-def numstat(root, rev):
+def numstat(root: str, rev: str) -> dict:
     """Lines added and removed per file since `rev`: {repo path: (added, removed)},
     or None for a binary file."""
     out = git(root, "diff", "--numstat", "-z", "-M", "--no-ext-diff", rev, "--")
@@ -165,7 +165,7 @@ def numstat(root, rev):
     return stats
 
 
-def count_lines(path, limit=1 << 20):
+def count_lines(path: str, limit: int = 1 << 20) -> "tuple | None":
     """(lines, 0) for an untracked text file, None if binary or too large."""
     try:
         if os.path.getsize(path) > limit:
@@ -183,7 +183,7 @@ def count_lines(path, limit=1 << 20):
 class Status:
     """One snapshot of `git status` for a repository."""
 
-    def __init__(self, files=None, dirs=None, branch=None, is_repo=False):
+    def __init__(self, files: "dict | None" = None, dirs: "dict | None" = None, branch: "str | None" = None, is_repo: bool = False):
         self.files = files or {}   # rel path -> (kind, xy)
         self.dirs = dirs or {}     # untracked/ignored dir rel path -> (kind, xy)
         self.branch = branch
@@ -201,7 +201,7 @@ class Status:
                 self.dirty.add("/".join(parts[:i]))
 
     @classmethod
-    def load(cls, root, branch_mode=False):
+    def load(cls, root: str, branch_mode: bool = False) -> "Status":
         out = git(root, "status", "--porcelain=v1", "-z", "--ignored", "--untracked-files=normal")
         if out is None:
             return cls()
@@ -259,7 +259,7 @@ class Status:
                 st.lines[rel] = count_lines(os.path.join(root, rel))
         return st
 
-    def of(self, rel, is_dir):
+    def of(self, rel: str, is_dir: bool) -> tuple:
         """Status of a path: (kind, code) or (None, '')."""
         if rel in self.files:
             return self.files[rel]
@@ -275,7 +275,7 @@ class Status:
             return DIRTY, ""
         return None, ""
 
-    def counts(self):
+    def counts(self) -> dict:
         c = {}
         for kind, _ in list(self.files.values()) + list(self.dirs.values()):
             c[kind] = c.get(kind, 0) + 1
@@ -288,28 +288,28 @@ class Status:
 class Row:
     __slots__ = ("path", "rel", "depth", "is_dir", "deleted")
 
-    def __init__(self, path, rel, depth, is_dir, deleted=False):
+    def __init__(self, path: str, rel: str, depth: int, is_dir: bool, deleted: bool = False):
         self.path, self.rel, self.depth, self.is_dir, self.deleted = path, rel, depth, is_dir, deleted
 
 
 class Tree:
-    def __init__(self, root):
+    def __init__(self, root: str):
         self.set_root(root)
         self.status = Status()
         self.show_ignored = True
         self.changes_only = False
         self.branch_mode = False  # compare with the base branch instead of HEAD
 
-    def set_root(self, root):
+    def set_root(self, root: str):
         self.root = os.path.realpath(root)
         self.expanded = {""}
         self.cache = {}
 
-    def rel(self, path):
+    def rel(self, path: str) -> str:
         r = os.path.relpath(path, self.root)
         return "" if r == "." else r.replace(os.sep, "/")
 
-    def listdir(self, rel):
+    def listdir(self, rel: str) -> list:
         if rel in self.cache:
             return self.cache[rel]
         full = os.path.join(self.root, rel)
@@ -340,7 +340,7 @@ class Tree:
         self.cache[rel] = entries
         return entries
 
-    def visible(self, rel, is_dir):
+    def visible(self, rel: str, is_dir: bool) -> bool:
         kind, _ = self.status.of(rel, is_dir)
         if kind == IGNORED and not self.show_ignored:
             return False
@@ -348,10 +348,10 @@ class Tree:
             return kind not in (None, IGNORED)
         return True
 
-    def rows(self):
+    def rows(self) -> list:
         out = []
 
-        def walk(rel, depth):
+        def walk(rel: str, depth: int):
             for name, is_dir, deleted in self.listdir(rel):
                 child = f"{rel}/{name}" if rel else name
                 if not self.visible(child, is_dir):
@@ -363,13 +363,13 @@ class Tree:
         walk("", 0)
         return out
 
-    def is_open(self, rel):
+    def is_open(self, rel: str) -> bool:
         if rel in self.expanded:
             return True
         # In "changes only" mode, directories holding changes open by themselves.
         return self.changes_only and rel in self.status.dirty
 
-    def reveal(self, rel):
+    def reveal(self, rel: str):
         parts = rel.split("/") if rel else []
         for i in range(1, len(parts) + 1):
             self.expanded.add("/".join(parts[:i]))
@@ -384,7 +384,7 @@ FIND_SHOWN = 300      # results kept per query
 BOUNDARY = "/_-. "
 
 
-def list_files(root):
+def list_files(root: str) -> list:
     """Every file under `root`, relative to it: git's view (tracked and untracked,
     not ignored) in a repository, otherwise a walk that skips the usual heavy dirs."""
     try:
@@ -405,7 +405,7 @@ def list_files(root):
     return sorted(out)
 
 
-def fuzzy(query, path, lp=None):
+def fuzzy(query: str, path: str, lp: "str | None" = None) -> "tuple | None":
     """Match lowercase `query` against `path` like IntelliJ's Go to File.
 
     Returns (score, positions of the matched characters) or None. Letters may
@@ -448,7 +448,7 @@ def fuzzy(query, path, lp=None):
     return score - len(path) * 0.05 - path.count("/") * 0.5, pos
 
 
-def parse_query(text):
+def parse_query(text: str) -> tuple:
     """'Foo.java:42' -> ('foo.java', 42)."""
     text = text.strip()
     m = re.match(r"^(.*?):(\d+)$", text)
@@ -460,19 +460,19 @@ def parse_query(text):
 # ---------------------------------------------------------------- rex glue
 
 
-def viewer_socket(block_id):
+def viewer_socket(block_id: str) -> str:
     """Where the viewer in `block_id` listens. Must match viewer.py."""
     digest = hashlib.sha1(block_id.encode()).hexdigest()[:12]
     return os.path.join(tempfile.gettempdir(), f"frex-{digest}.sock")
 
 
-def tree_socket(block_id):
+def tree_socket(block_id: str) -> str:
     """Where the tree in `block_id` listens for the viewer. Must match viewer.py."""
     digest = hashlib.sha1(block_id.encode()).hexdigest()[:12]
     return os.path.join(tempfile.gettempdir(), f"frex-tree-{digest}.sock")
 
 
-def serve(path, out):
+def serve(path: str, out: queue.Queue):
     """Accept one JSON message per connection on `path` and queue it."""
     try:
         os.unlink(path)
@@ -512,13 +512,13 @@ class Viewer:
 
     LABEL = "Viewer"
 
-    def __init__(self, anchor):
+    def __init__(self, anchor: "str | None"):
         self.bin = shutil.which("rex")
         self.anchor = anchor
         self.me = os.environ.get("REX_BLOCK")
         self.script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "viewer.py")
 
-    def blocks(self):
+    def blocks(self) -> list:
         r = subprocess.run([self.bin, "block", "ls", "--json"], capture_output=True)
         try:
             d = json.loads(r.stdout)
@@ -526,7 +526,7 @@ class Viewer:
             return []
         return d.get("blocks", []) if isinstance(d, dict) else d
 
-    def find(self):
+    def find(self) -> tuple:
         """Return (viewer block or None, our window, anchor if it is in our window)."""
         blocks = self.blocks()
         win = next((b.get("window_id") for b in blocks if b.get("block_id") == self.me), None)
@@ -536,7 +536,7 @@ class Viewer:
         return viewer, anchor
 
     @staticmethod
-    def _send(path, data):
+    def _send(path: str, data: bytes) -> bool:
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             s.connect(path)
@@ -547,7 +547,7 @@ class Viewer:
         finally:
             s.close()
 
-    def _send_wait(self, path, data, seconds):
+    def _send_wait(self, path: str, data: bytes, seconds: float) -> bool:
         deadline = time.time() + seconds
         while not self._send(path, data):
             if time.time() > deadline:
@@ -555,7 +555,7 @@ class Viewer:
             time.sleep(0.1)
         return True
 
-    def send(self, msg):
+    def send(self, msg: dict) -> "str | None":
         if not self.bin or not self.me:
             return "not running inside Rex"
         data = (json.dumps(msg) + "\n").encode()
@@ -571,7 +571,7 @@ class Viewer:
             return "viewer did not start"
         return None
 
-    def notify(self, msg):
+    def notify(self, msg: dict):
         """Send to the tab's viewer if there is one; never start one for this."""
         if not self.bin or not self.me:
             return
@@ -579,7 +579,7 @@ class Viewer:
         if viewer:
             self._send_wait(viewer_socket(viewer), (json.dumps(msg) + "\n").encode(), 1)
 
-    def start(self, anchor):
+    def start(self, anchor: "str | None") -> tuple:
         # The installer's venv (with Pygments) sits at the checkout's root.
         here = os.path.dirname(self.script)
         venvs = [os.path.join(d, ".venv", "bin", "python") for d in (here, os.path.dirname(here))]
@@ -615,7 +615,7 @@ KIND_NAMES = {0: "added", 1: "modified", 2: "modified", 3: "unversioned", 4: "ig
               5: "conflict", 6: "deleted", 7: "modified"}
 
 
-def follow_events(block_id, out):
+def follow_events(block_id: str, out: queue.Queue):
     """Feed the working directory of `block_id` into `out` as it changes."""
     rex = shutil.which("rex")
     if not rex:
@@ -647,7 +647,7 @@ def follow_events(block_id, out):
     p.kill()
 
 
-def initial_cwd(block_id):
+def initial_cwd(block_id: str) -> "str | None":
     """Ask Rex where the followed terminal currently is."""
     rex = shutil.which("rex")
     if not rex:
@@ -661,7 +661,7 @@ def initial_cwd(block_id):
         return None
 
 
-def diff_argv(tree, row):
+def diff_argv(tree: "Tree", row: "Row") -> list:
     kind, _ = tree.status.of(row.rel, False)
     if kind == UNVERSIONED:
         return [GIT, "diff", "--no-index", "--color=always", "--", "/dev/null", row.rel]
@@ -683,13 +683,13 @@ class CodeWatch:
         self.stamp = self._stamp()
         self.next = 0
 
-    def _stamp(self):
+    def _stamp(self) -> "int | None":
         try:
             return os.stat(self.path).st_mtime_ns
         except OSError:
             return None
 
-    def ready(self):
+    def ready(self) -> bool:
         if time.time() < self.next:
             return False
         self.next = time.time() + 2
@@ -752,7 +752,7 @@ class Width:
     when you resize the pane, it saves the new share for the next tree.
     """
 
-    def __init__(self, me, want, fixing=True):
+    def __init__(self, me: "str | None", want: float, fixing: bool = True):
         self.me, self.want = me, want
         self.rex = shutil.which("rex")
         self.fixing = bool(me and self.rex and fixing)
@@ -765,7 +765,7 @@ class Width:
         # not something you chose: only changes after it are saved.
         self.baseline = not fixing
 
-    def call(self, ratio):
+    def call(self, ratio: float) -> dict:
         try:
             r = subprocess.run([self.rex, "do", "-e", TREE_WIDTH, f"b={self.me}", f"r={ratio}", "--json"],
                                capture_output=True, text=True, timeout=3)
@@ -774,7 +774,7 @@ class Width:
             return {}
         return res if isinstance(res, dict) else {}
 
-    def read(self):
+    def read(self) -> "float | None":
         """The tree's share of the tab, or None when it just changed sides."""
         res = self.call(0)
         side = res.get("side")
@@ -868,7 +868,7 @@ CURSES_NAMES = {
 }
 
 
-def key_name(key):
+def key_name(key: int) -> "str | None":
     """A curses key code as keys.conf names it."""
     if key in CURSES_NAMES:
         return CURSES_NAMES[key]
@@ -880,7 +880,7 @@ def key_name(key):
 
 
 class App:
-    def __init__(self, scr, root, follow):
+    def __init__(self, scr: "curses.window", root: str, follow: "str | None"):
         self.scr = scr
         self.tree = Tree(root)
         self.tree.show_ignored = load_settings().get("show_ignored", True)
@@ -965,7 +965,7 @@ class App:
         self.truecolor = rich and os.environ.get("COLORTERM") in ("truecolor", "24bit")
         self.overlay = []
 
-    def icon(self, name, is_dir=False, is_open=False):
+    def icon(self, name: str, is_dir: bool = False, is_open: bool = False) -> tuple:
         """(glyph + space, attr) for a row, or ("", 0) with icons off."""
         if not self.show_icons:
             return "", 0
@@ -981,7 +981,7 @@ class App:
             pair = self.icon_pairs[color] = curses.color_pair(n)
         return glyph + " ", pair or 0
 
-    def exact_icon(self, y, x, glyph, limit):
+    def exact_icon(self, y: int, x: int, glyph: str, limit: int):
         """Queue an icon to be repainted in its exact colour after refresh."""
         if self.truecolor and glyph and x < limit:
             self.overlay.append((y, x, glyph[0], self.icon_rgb))
@@ -1005,10 +1005,10 @@ class App:
 
     # -- helpers -----------------------------------------------------------
 
-    def say(self, text):
+    def say(self, text: str):
         self.msg, self.msg_at = text, time.time()
 
-    def put(self, y, x, text, attr=0, width=None):
+    def put(self, y: int, x: int, text: str, attr: int = 0, width: "int | None" = None):
         h, w = self.scr.getmaxyx()
         if y < 0 or y >= h or x >= w:
             return
@@ -1020,10 +1020,10 @@ class App:
         except curses.error:
             pass
 
-    def current(self):
+    def current(self) -> "Row | None":
         return self.rows[self.sel] if 0 <= self.sel < len(self.rows) else None
 
-    def rebuild(self, keep=None):
+    def rebuild(self, keep: "str | None" = None):
         keep = keep or (self.current().rel if self.current() else None)
         self.rows = self.tree.rows()
         if keep is not None:
@@ -1033,7 +1033,7 @@ class App:
                     break
         self.sel = max(0, min(self.sel, len(self.rows) - 1))
 
-    def reroot(self, path, reveal=None):
+    def reroot(self, path: str, reveal: "str | None" = None):
         path = os.path.realpath(path)
         root = toplevel(path) or path
         if root != self.tree.root:
@@ -1049,13 +1049,13 @@ class App:
 
     # -- actions -----------------------------------------------------------
 
-    def activate(self, row):
+    def activate(self, row: "Row"):
         if row.is_dir:
             self.toggle(row)
         else:
             self.open_file(row)
 
-    def toggle(self, row, state=None):
+    def toggle(self, row: "Row", state: "bool | None" = None):
         open_ = self.tree.is_open(row.rel)
         if state is None:
             state = not open_
@@ -1065,7 +1065,7 @@ class App:
             self.tree.expanded.discard(row.rel)
         self.rebuild(keep=row.rel)
 
-    def send_to_viewer(self, row, op="open", mode="view", focus=True, line=None):
+    def send_to_viewer(self, row: "Row", op: str = "open", mode: str = "view", focus: bool = True, line: "int | None" = None) -> None:
         if row.is_dir:
             return
         kind, _ = self.tree.status.of(row.rel, False)
@@ -1083,17 +1083,17 @@ class App:
         if err:
             self.say(err)
 
-    def open_file(self, row, focus=True):
+    def open_file(self, row: "Row", focus: bool = True):
         self.send_to_viewer(row, focus=focus)
 
-    def edit_file(self, row):
+    def edit_file(self, row: "Row"):
         if not row.deleted:
             self.send_to_viewer(row, op="edit")
 
-    def show_diff(self, row):
+    def show_diff(self, row: "Row"):
         self.send_to_viewer(row, mode="diff")
 
-    def compare_with(self):
+    def compare_with(self) -> tuple:
         """(revision, label) the viewer compares with: (None, None) means HEAD."""
         st = self.tree.status
         if self.tree.branch_mode and st.merge_base:
@@ -1111,7 +1111,7 @@ class App:
         self.viewer.notify({"op": "base", "root": self.tree.root, "rev": rev, "rev_name": name,
                             "files": files if len(files) <= 5000 else None})
 
-    def reveal_path(self, path):
+    def reveal_path(self, path: str):
         """The viewer switched to `path`: open its folders and select it, like
         IntelliJ's autoscroll from source. Filters stay as they are."""
         if self.finder is not None:
@@ -1171,7 +1171,7 @@ class App:
             argv += ["--follow", self.follow]
         os.execv(sys.executable, argv + ["--restore", path, self.tree.root])
 
-    def restore(self, state):
+    def restore(self, state: dict):
         self.tree.expanded = set(state.get("expanded", [""])) | {""}
         self.following = state.get("following", self.following)
         self.tree.changes_only = state.get("changes_only", False)
@@ -1234,7 +1234,7 @@ class App:
             elif self.following and os.path.isdir(cwd):
                 self.reroot(cwd, reveal=os.path.realpath(cwd))
 
-    def handle(self, key):
+    def handle(self, key: int) -> "bool | None":
         if key == curses.KEY_RESIZE:
             self.width.resized()
             return None
@@ -1361,7 +1361,7 @@ class App:
         if not query:  # nothing typed yet: changed files first, like IntelliJ's recent files
             st = self.tree.status
 
-            def unchanged(p):
+            def unchanged(p: str) -> bool:
                 kind = st.of(p, False)[0]
                 return kind is None or kind == IGNORED
             f["results"] = [(0, p, []) for p in sorted(files, key=lambda p: (unchanged(p), p))[:FIND_SHOWN]]
@@ -1376,7 +1376,7 @@ class App:
             f["results"] = heapq.nlargest(FIND_SHOWN, scored, key=lambda t: t[0])
         f["sel"] = f["top"] = 0
 
-    def choose(self, rel, line=None, open_it=True):
+    def choose(self, rel: str, line: "int | None" = None, open_it: bool = True):
         """Show `rel` in the tree, and open it in the viewer."""
         self.finder = None
         self.tree.reveal(os.path.dirname(rel))
@@ -1391,7 +1391,7 @@ class App:
         if open_it:
             self.send_to_viewer(row, focus=True, line=line)
 
-    def handle_finder(self, key):
+    def handle_finder(self, key: int) -> "bool | None":
         f = self.finder
         res = f["results"]
         page = max(1, self.tree_height() - 3)
@@ -1477,11 +1477,11 @@ class App:
 
     # -- drawing -----------------------------------------------------------
 
-    def tree_width(self):
+    def tree_width(self) -> int:
         w = self.scr.getmaxyx()[1]
         return max(20, w * 2 // 5) if self.preview else w
 
-    def tree_height(self):
+    def tree_height(self) -> int:
         return max(1, self.scr.getmaxyx()[0] - 2)
 
     def draw(self):
@@ -1505,7 +1505,7 @@ class App:
         self.scr.refresh()
         self.paint_icons()
 
-    def draw_finder(self, width):
+    def draw_finder(self, width: int):
         f = self.finder
         h = self.scr.getmaxyx()[0]
         dim = self.attr.get(DIM, 0)
@@ -1555,7 +1555,7 @@ class App:
             self.put(2, 3, "no matching files", dim, width - 3)
         self.put(h - 1, 1, "↵ open  tab show in tree  esc cancel", dim, width - 2)
 
-    def draw_header(self, width):
+    def draw_header(self, width: int):
         st = self.tree.status
         name = os.path.basename(self.tree.root) or self.tree.root
         self.put(0, 0, " " + name, curses.A_BOLD, width)
@@ -1578,7 +1578,7 @@ class App:
         if flags:
             self.put(0, max(x + 1, width - len(flags) - 1), flags, self.attr.get(DIM, 0))
 
-    def draw_tree(self, width):
+    def draw_tree(self, width: int):
         hgt = self.tree_height()
         if self.sel < self.top:
             self.top = self.sel
@@ -1636,7 +1636,7 @@ class App:
             if code:
                 self.put(y, width - 3, code, attr, 3)
 
-    def preview_lines(self, row):
+    def preview_lines(self, row: "Row") -> list:
         key = (row.path, self.preview_diff)
         if self.preview_cache[:2] == key:
             return self.preview_cache[2]
@@ -1673,7 +1673,7 @@ class App:
         self.preview_cache = (row.path, self.preview_diff, lines)
         return lines
 
-    def draw_preview(self, x0, width):
+    def draw_preview(self, x0: int, width: int):
         hgt = self.tree_height()
         dim = self.attr.get(DIM, 0)
         for y in range(0, hgt + 1):
@@ -1693,12 +1693,12 @@ class App:
                 x += gutter + 1
             self.put(y, x, text, attr, x0 + width - x)
 
-    def draw_footer(self, width):
+    def draw_footer(self, width: int):
         h = self.scr.getmaxyx()[0]
         if self.msg and time.time() - self.msg_at < 3:
             self.put(h - 1, 1, self.msg, curses.A_BOLD, width - 2)
             return
-        def first(action):
+        def first(action: str) -> "str | None":
             names = self.keys.keys.get(action) or []
             return {"enter": "↵", "space": "␣"}.get(names[0], names[0]) if names else None
 
@@ -1756,7 +1756,7 @@ def main():
     start = os.path.realpath(os.path.expanduser(start))
     root = toplevel(start) or start
 
-    def ui(scr):
+    def ui(scr: "curses.window"):
         app = App(scr, root, args.follow)
         saved = load_settings().get("tree_width")
         want = saved if isinstance(saved, (int, float)) and 0.05 <= saved <= 0.95 else (args.width or 0.25)
