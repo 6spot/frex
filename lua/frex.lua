@@ -94,7 +94,8 @@ local function cwd_of(block_id)
   local p = rex.block.call(TERMINAL, "process", { block_id = block_id })
   if p and p.foreground and p.foreground.cwd then return p.foreground.cwd end
   if p and p.ancestors and p.ancestors[1] then return p.ancestors[1].cwd end
-  return os.getenv("HOME")
+  -- With no process cwd, let Rex choose the pane cwd and tree.py discover it.
+  return nil
 end
 
 -- The split with the tree on one side, found in the tab's layout, and which side.
@@ -170,13 +171,19 @@ function M.setup(opts)
     local cwd = cwd_of(anchor or focused.block_id)
     -- frex reads these from its environment; env sets them for the tree,
     -- and the tree passes them on to the viewer.
-    local env = {}
-    if opts.icons == false then env[#env + 1] = "FREX_ICONS=0" end
-    if opts.external_editor then env[#env + 1] = "FREX_EXTERNAL_EDITOR=1" end
-    local command = { python, script }
-    if #env > 0 then
-      command = { "env" }
-      for _, e in ipairs(env) do command[#command + 1] = e end
+    local command = { "env" }
+    if opts.icons == false then command[#command + 1] = "FREX_ICONS=0" end
+    if opts.external_editor then command[#command + 1] = "FREX_EXTERNAL_EDITOR=1" end
+    local home = os.getenv("HOME")
+    if not opts.script and home and root == home .. "/.local/share/frex" then
+      -- Rex evaluates this config on the client but runs the command on the
+      -- pane host. Resolve the standard install path in that host's shell.
+      command[#command + 1] = "sh"
+      command[#command + 1] = "-c"
+      command[#command + 1] = 'python=$1; shift; exec "$python" "${FREX_HOME:-$HOME/.local/share/frex}/frex/tree.py" "$@"'
+      command[#command + 1] = "frex"
+      command[#command + 1] = python
+    else
       command[#command + 1] = python
       command[#command + 1] = script
     end
