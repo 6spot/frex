@@ -218,6 +218,146 @@ class BranchMode(unittest.TestCase):
         self.assertEqual(t.Status.load(self.dir, branch_mode=True).base, "main")
 
 
+class Width(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="frex-test-")
+        self.old = os.environ.get("XDG_STATE_HOME")
+        os.environ["XDG_STATE_HOME"] = self.dir
+        self.pane = 0.5  # what the app laid out
+        self.side = "left"
+
+    def tearDown(self):
+        if self.old is None:
+            os.environ.pop("XDG_STATE_HOME", None)
+        else:
+            os.environ["XDG_STATE_HOME"] = self.old
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def keeper(self, want, fixing=True):
+        w = t.Width("block:x", want, fixing)
+        w.rex = "rex"
+
+        def call(ratio):
+            if ratio > 0 and abs(self.pane - ratio) >= 0.01:
+                self.pane = ratio
+                return {"ratio": ratio, "side": self.side, "set": True}
+            return {"ratio": self.pane, "side": self.side}
+        w.call = call
+        return w
+
+    def test_sets_its_width_then_remembers_yours(self):
+        w = self.keeper(0.25)
+        w.tick()
+        self.assertEqual(self.pane, 0.25)  # pulled back from the app's 50/50
+        w.start = w.last_set = 0           # the layout has settled
+        w.tick()
+        self.assertFalse(w.fixing)
+        self.pane = 0.33                   # you drag the divider
+        w.resized()
+        w.resized_at -= 1
+        w.tick()
+        self.assertEqual(t.load_settings()["tree_width"], 0.33)
+
+    def test_moving_to_the_right_is_remembered_and_keeps_the_width(self):
+        w = self.keeper(0.2, fixing=False)
+        self.pane = 0.2
+        w.tick()                           # baseline: left, 20%
+        self.pane, self.side = 0.8, "right"  # Move Pane swaps, the split keeps its ratio
+        w.next_check = 0
+        w.tick()
+        self.assertEqual(self.pane, 0.2)   # the tree keeps its own width
+        settings = t.load_settings()
+        self.assertEqual(settings["tree_side"], "right")
+        self.assertNotEqual(settings.get("tree_width"), 0.8)
+        self.side = "left"                 # and back
+        w.next_check = 0
+        w.tick()
+        self.assertEqual(t.load_settings()["tree_side"], "left")
+
+    def test_a_resize_while_starting_wins(self):
+        w = self.keeper(0.178)
+        w.tick()
+        self.assertEqual(self.pane, 0.178)
+        self.pane = 0.228                  # Cmd+Ctrl+Right right after opening
+        w.next_check = 0
+        w.tick()
+        self.assertFalse(w.fixing)
+        self.assertEqual((self.pane, t.load_settings()["tree_width"]), (0.228, 0.228))
+
+    def test_the_apps_first_draw_is_undone(self):
+        w = self.keeper(0.2)
+        w.tick()
+        self.pane = 0.5                    # the app draws the new split at 50/50
+        w.next_check = 0
+        w.tick()
+        self.assertEqual(self.pane, 0.2)
+        self.assertTrue(w.fixing)
+
+    def test_rounding_never_keeps_it_fixing(self):
+        w = self.keeper(0.178)
+        w.tick()
+        sets = []
+        for k in range(8):                 # the app reports a rounded width
+            self.pane = 0.169
+            w.next_check = 0
+            before = self.pane
+            w.tick()
+            sets.append(self.pane != before)
+        self.assertEqual(sets, [False] * 8)  # no tug of war
+        w.start -= 7
+        w.tick()
+        self.assertFalse(w.fixing)
+
+    def test_after_a_restart_the_current_width_is_not_a_choice(self):
+        self.pane = 0.2
+        w = self.keeper(0.25, fixing=False)
+        w.tick()
+        self.assertEqual((self.pane, t.load_settings()), (0.2, {}))
+        self.pane = 0.3
+        w.next_check = 0
+        w.tick()
+        self.assertEqual(t.load_settings()["tree_width"], 0.3)
+
+
+class Screen:
+    """Just enough of a curses window to see what the tree draws."""
+
+    def __init__(self, h, w):
+        self.h, self.w, self.rows = h, w, [[" "] * w for _ in range(h)]
+
+    def getmaxyx(self):
+        return self.h, self.w
+
+    def addnstr(self, y, x, text, n, attr=0):
+        for i, c in enumerate(text[:n]):
+            if x + i < self.w:
+                self.rows[y][x + i] = c
+
+    def text(self, y):
+        return "".join(self.rows[y]).rstrip()
+
+
+@unittest.skipIf(shutil.which("git") is None, "needs git")
+class NarrowRows(unittest.TestCase):
+    def test_long_name_stops_before_the_code(self):
+        d = tempfile.mkdtemp(prefix="frex-test-")
+        try:
+            for name in ("WorkspaceRepositoryImplementation.java", "short.py"):
+                open(os.path.join(d, name), "w").close()
+            subprocess.run(["git", "init", "-q"], cwd=d, check=True)
+            app = t.App.__new__(t.App)
+            app.scr, app.tree = Screen(6, 30), t.Tree(d)
+            app.tree.status = t.Status.load(d)
+            app.finder, app.rows, app.sel, app.top, app.attr = None, [], 0, 0, {}
+            app.show_icons, app.line_counts, app.overlay, app.help = False, True, [], False
+            app.rebuild()
+            app.draw_tree(30)
+            self.assertEqual(app.scr.text(1), "   short.py                ??")
+            self.assertEqual(app.scr.text(2), "   WorkspaceRepositoryImp… ??")
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
 class Reveal(unittest.TestCase):
     def test_reveal_opens_folders_and_selects(self):
         d = tempfile.mkdtemp(prefix="frex-test-")

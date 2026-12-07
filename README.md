@@ -14,9 +14,9 @@ frex doesn't turn the terminal into an IDE. It gives the terminal a window onto 
 
 Press **Cmd+Shift+E** in a Rex terminal. A tree of the terminal's project opens on the left, coloured by git status the way IntelliJ colours it. Files open as tabs in a viewer pane in the same Rex tab, IntelliJ's editor area in miniature: syntax highlighting, change markers in the gutter, diffs, rendered Markdown, inline images. Press `e` and you're editing.
 
-![frex in Rex: the git-coloured project tree on the left, a Markdown file rendered in the viewer's tabs at the top right, the terminal below](docs/screenshot.png)
+![frex in Rex: the git-coloured project tree on the left, a coding agent at work beside it, and Rex's frame around the focused pane](docs/screenshot.png)
 
-![The frex tree beside a Claude Code session in the same Rex tab: it works next to any terminal program, so you can watch which files an agent touches](docs/screenshot-agent.png)
+![Reviewing an agent's work in one Rex tab: the tree in branch mode with +/− counts, the viewer showing app.js as a diff against main, and the agent still running below](docs/screenshot-agent.png)
 
 ![The tree in branch mode (b): only the files a pull request against main would contain, each with its +/− line count and git code, beside the agent that wrote them](docs/screenshot-branch.png)
 
@@ -54,13 +54,18 @@ Options go in the `setup` call in `init.lua`. All of them are optional:
 require("frex").setup{
   key = "cmd+shift+e",            -- open / focus / close the tree
   find_key = "cmd+shift+o",       -- Go to File, from any pane in the tab
-  width = 0.25,                   -- share of the tab the tree opens at
+  width = 0.25,                   -- share of the tab the first tree opens at
   narrower_key = "ctrl+cmd+left", -- resize the tree, `step` (0.05) per press,
   wider_key = "ctrl+cmd+right",   --   between min_width (0.10) and max_width (0.60)
   editor_keys = true,             -- pass Cmd+S, Cmd+Z, Shift+Cmd+Z to the editor
   icons = true,                   -- file type icons in the tree, finder and tabs
+  external_editor = false,        -- e and Enter open your $EDITOR (see Editing)
 }
 ```
+
+**Width.** The tree opens at `width` the first time. Resize it, by dragging the divider or with the wider/narrower keys, and frex remembers: the next tree opens as wide as you left the last one. The width is kept in `~/.local/state/frex/settings.json`. Delete `tree_width` there to go back to `width`.
+
+**Side.** The tree opens on the left. Move it to the right with Rex's Move Pane Right (⌥⇧⌘→) and the next tree opens on the right too, at the same width. Move it back to go back. The side is kept as `tree_side` in the same file.
 
 Set any key to `false` to leave it unbound. The actions are also in the command palette ("Toggle File Tree", "Go to File", "File Tree: Wider", "File Tree: Narrower"), and you can run them with `rex do frex_tree`, `frex_find`, `frex_tree_wider` and `frex_tree_narrower`.
 
@@ -158,6 +163,8 @@ The viewer opens above your terminal and is drawn like an editor, not like a ter
 
 While the viewer has focus, the current line is highlighted, in view mode too, so you can tell at a glance where your keys will go. The highlight disappears when focus moves to another pane: Rex tells the viewer when it gains and loses focus. `j`/`k` move the line, and `e` starts editing right on it. Switching tabs in the viewer selects that file in the tree and opens its folders, like IntelliJ's "Always Select Opened File". The tree's filters stay as you set them.
 
+**Tip: see which pane has focus.** With the tree, the viewer and an agent in one tab, it's easy to lose track of where your keys go. Rex can frame the focused pane: turn on **Highlight active pane edges** in Settings › Interface › Active Pane. Set **Animate active pane highlight** to *move*, and the frame slides to whichever pane you focus. **Inactive pane content opacity** dims the rest.
+
 | Key | Action |
 | --- | --- |
 | `j`/`k` | move the highlighted line |
@@ -169,8 +176,8 @@ While the viewer has focus, the current line is highlighted, in view mode too, s
 | `m` | Markdown preview / source |
 | `w` | soft-wrap long lines |
 | `/`, `n`/`N` | find |
-| `e`, `Enter`, click the text | edit the file right here |
-| `E` | edit in `$EDITOR`, then come back |
+| `e`, `Enter`, click the text | edit the file right here (or in your `$EDITOR`, with `external_editor`) |
+| `E` | edit in `$EDITOR` (`vi` if unset), then come back |
 | `o` | open in the default app (`rex open`) |
 | `Esc` | back to the file tree |
 | `?` | key help |
@@ -204,6 +211,24 @@ Enter keeps the indent and indents after `{`, `[`, `(` (and `:` in Python and YA
 If the file changes on disk while you edit, an unmodified buffer just reloads. A modified one keeps your text, and saving asks before overwriting.
 
 **Why Cmd works in a terminal.** The viewer turns on the kitty keyboard protocol, so Rex sends it `⌘` combinations, and a plain `Esc`, as distinct sequences. frex binds `⌘S`, `⌘Z` and `⇧⌘Z` so they reach the viewer. In other panes those keys pass straight through. `⌘C` is deliberately not bound, so Rex's own copy keeps working everywhere. Copy from the editor with `⌃C`. It goes to the system clipboard (`pbcopy`, `wl-copy`, `xclip` or `xsel`) and, through OSC 52, to the clipboard of the machine you're sitting at, even when the Rex server is remote.
+
+### Your own editor
+
+`E` hands the current file to `$EDITOR` (`vi` if it isn't set) in the viewer pane. Quit the editor and you're back on the same tab, reloaded with your changes.
+
+If that's how you always want to edit, turn it on for `e` and `Enter` too:
+
+```lua
+require("frex").setup{ external_editor = true }
+```
+
+Then `e`, `Enter`, and `e` in the tree open the file in your editor, at the line you're on. Quit and you're back where you were: same tab, same view, a diff still a diff, recomputed against what you saved. A click in the text only moves the highlight, so clicking into the pane doesn't throw you into vim.
+
+The trade-off: while your editor runs, it has the whole pane. To look at another file, quit first, or use your editor's own way of opening files.
+
+The editor is `$VISUAL` if set, else `$EDITOR`, the order git uses. With neither set, `external_editor` does nothing and you get the built-in editor. Rex starts frex with your login shell's environment, so export the variable in your shell profile (`~/.zshenv`, `~/.zprofile`), then reopen the viewer.
+
+The line goes over as `+N` for vim, nvim, nano, emacs, micro and kakoune, `file:N` for helix, Sublime and Zed, and `-g file:N` for VS Code and Cursor. Other editors open at the top. A GUI editor needs its wait flag (`code --wait`), or frex comes back before you've edited anything. It reloads the file when it changes anyway.
 
 ## How it works
 

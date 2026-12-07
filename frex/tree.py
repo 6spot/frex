@@ -590,12 +590,16 @@ class Viewer:
             pct = round(VIEWER_HEIGHT * 100)
             places.append((["-b", anchor, "--split", "above", "--ratio", str(pct)],
                            ["--height", str(VIEWER_HEIGHT)]))
-        places.append((["-b", self.me, "--split", "right", "--ratio", "70"], []))
+        # Otherwise beside the tree, on the side away from the tab's edge.
+        away = "left" if load_settings().get("tree_side") == "right" else "right"
+        places.append((["-b", self.me, "--split", away, "--ratio", "70"], []))
         err = "nowhere to place the viewer"
         for opts, extra in places:
             env = ["--env", "FREX_KEYLOG"] if os.environ.get("FREX_KEYLOG") else []  # debugging
             if not icons.enabled():
                 env += ["--env", "FREX_ICONS=0"]
+            if os.environ.get("FREX_EXTERNAL_EDITOR") == "1":
+                env += ["--env", "FREX_EXTERNAL_EDITOR=1"]
             r = subprocess.run([self.bin, "run", "--json", "--focus=false", "--label", self.LABEL,
                                 *env, *opts, "--", *cmd, *extra], capture_output=True)
             if r.returncode == 0:
@@ -701,6 +705,137 @@ class CodeWatch:
         return True
 
 
+# ---------------------------------------------------------------- width
+
+# Reads, and with r > 0 sets, the share of the tab the tree in block b takes,
+# on whichever side of its split it is (side: "left" or "right").
+TREE_WIDTH = """
+local me, want = rex.args.b, rex.args.r
+local function first(n) if n.block_id then return n.block_id end return first(n.split.before) end
+local function find(n)
+  if not n or not n.split then return nil end
+  local s = n.split
+  if s.direction == "horizontal" then
+    if s.before.block_id == me then return s, "left" end
+    if s.after.block_id == me then return s, "right" end
+  end
+  local f, side = find(s.before)
+  if f then return f, side end
+  return find(s.after)
+end
+for _, w in ipairs(rex.session.view{}.windows or {}) do
+  for _, l in ipairs(w.layers or {}) do
+    local s, side = find(l.layout)
+    if s then
+      local share = side == "left" and (s.ratio or 0) or 1 - (s.ratio or 0)
+      if want <= 0 or math.abs(share - want) < 0.02 then return { ratio = share, side = side } end
+      if side == "left" then
+        rex.session.resize_pane{ direction = "horizontal", before_block_id = me,
+                                 after_block_id = first(s.after), ratio = want }
+      else
+        rex.session.resize_pane{ direction = "horizontal", before_block_id = first(s.before),
+                                 after_block_id = me, ratio = 1 - want }
+      end
+      return { ratio = want, side = side, set = true }
+    end
+  end
+end
+"""
+
+
+class Width:
+    """Keeps the tree at the width you last gave it.
+
+    Rex's app lays out a split it didn't make itself at 50/50 when it first
+    draws it, whatever ratio was asked for, so right after starting the tree
+    re-applies its width until the layout settles. After that it watches:
+    when you resize the pane, it saves the new share for the next tree.
+    """
+
+    def __init__(self, me, want, fixing=True):
+        self.me, self.want = me, want
+        self.rex = shutil.which("rex")
+        self.fixing = bool(me and self.rex and fixing)
+        self.start = self.last_set = time.time()
+        self.next_check = 0
+        self.checks = 0
+        self.side = None
+        self.resized_at = None
+        # After a self-restart the first reading is just where the pane is,
+        # not something you chose: only changes after it are saved.
+        self.baseline = not fixing
+
+    def call(self, ratio):
+        try:
+            r = subprocess.run([self.rex, "do", "-e", TREE_WIDTH, f"b={self.me}", f"r={ratio}", "--json"],
+                               capture_output=True, text=True, timeout=3)
+            res = json.loads(r.stdout) or {}
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            return {}
+        return res if isinstance(res, dict) else {}
+
+    def read(self):
+        """The tree's share of the tab, or None when it just changed sides."""
+        res = self.call(0)
+        side = res.get("side")
+        if side in ("left", "right") and side != self.side:
+            moved = self.side is not None
+            self.side = side
+            # You moved the tree to the other side (Move Pane): the next one opens there.
+            if side != load_settings().get("tree_side", "left"):
+                save_settings(tree_side=side)
+            if moved:
+                # Moving swaps the panes and keeps the split, so the tree has the
+                # other pane's width now. It keeps its own.
+                self.call(self.want)
+                return None
+        return res.get("ratio")
+
+    def resized(self):
+        self.resized_at = time.time()
+
+    def tick(self):
+        if not (self.me and self.rex):
+            return
+        now = time.time()
+        if self.fixing:
+            if now >= self.next_check or self.resized_at:
+                self.resized_at, self.next_check = None, now + 1
+                ratio = self.read()
+                if isinstance(ratio, (int, float)) and abs(ratio - self.want) >= 0.02:
+                    if self.checks == 0 or abs(ratio - 0.5) < 0.03:
+                        # The width it was opened at, or the app's 50/50 first draw: ours wins.
+                        self.call(self.want)
+                        self.last_set = now
+                    elif 0.05 <= ratio <= 0.95:
+                        # Neither: you resized it (the shortcut, say). Yours wins.
+                        self.want, self.fixing = ratio, False
+                        save_settings(tree_width=round(ratio, 3))
+                        return
+                self.checks += 1
+            # Done once the width has held for 2 seconds (at least 4 after starting),
+            # and in any case after 6, so a layout that never quite settles (the app
+            # rounds to whole columns) can't keep undoing your resizes.
+            if now > min(self.start + 6, max(self.start + 4, self.last_set + 2)):
+                self.fixing = False
+            return
+        # A resize signal (you dragged the divider, or used the wider/narrower
+        # keys) is the quick way to notice; a check every 5 seconds catches
+        # the rest, such as a pane resized while its tab wasn't on screen.
+        due = self.resized_at and now - self.resized_at > 0.8  # you're done dragging
+        if due or now >= self.next_check:
+            self.resized_at, self.next_check = None, now + 5
+            ratio = self.read()
+            if self.baseline and isinstance(ratio, (int, float)):
+                self.want, self.baseline = ratio, False
+                return
+            # 1.5% of slack: the app rounds widths to whole columns, and saving
+            # each rounding would make the width creep with every reopen.
+            if isinstance(ratio, (int, float)) and 0.05 <= ratio <= 0.95 and abs(ratio - self.want) >= 0.015:
+                self.want = ratio
+                save_settings(tree_width=round(ratio, 3))
+
+
 # ---------------------------------------------------------------- UI
 
 # kind -> (256-colour, 8-colour fallback); after IntelliJ's Darcula scheme
@@ -771,6 +906,7 @@ class App:
         self.following = bool(follow)
         self.cwds = queue.Queue()
         self.status_q = queue.Queue()
+        self.width = Width(None, 0.25, fixing=False)  # main() puts the real one in
         self.inbox = queue.Queue()  # from the viewer: tabs it switched to
         if self.viewer.me:
             self.sock = tree_socket(self.viewer.me)
@@ -1051,6 +1187,7 @@ class App:
     def poll(self):
         if self.code.ready():
             self.restart()
+        self.width.tick()
         while True:
             try:
                 msg = self.inbox.get_nowait()
@@ -1100,6 +1237,9 @@ class App:
                 self.reroot(cwd, reveal=os.path.realpath(cwd))
 
     def handle(self, key):
+        if key == curses.KEY_RESIZE:
+            self.width.resized()
+            return None
         if self.finder is not None:
             return self.handle_finder(key)
         row = self.current()
@@ -1482,6 +1622,11 @@ class App:
                 if not attr & curses.A_REVERSE:
                     self.exact_icon(y, len(lead), glyph, width - 3)
             x = len(lead) + len(glyph)
+            # A long name stops a column short of the git code and ends in …,
+            # rather than running into it ("Service.jaM").
+            room = width - (4 if code else 3) - x
+            if len(name) > room > 1:
+                name = name[:room - 1] + "…"
             self.put(y, x, name, attr, width - 3 - x)
             stat = self.tree.status.lines.get(row.rel) if self.line_counts and not row.is_dir else None
             if stat and (stat[0] or stat[1]):
@@ -1602,6 +1747,7 @@ def main():
     ap.add_argument("dir", nargs="?", help="directory to show (default: followed terminal's, or .)")
     ap.add_argument("--follow", metavar="BLOCK", help="track this Rex terminal's working directory")
     ap.add_argument("--find", action="store_true", help="start in Go to File")
+    ap.add_argument("--width", type=float, help="share of the tab to open at, until you resize it")
     ap.add_argument("--restore", help=argparse.SUPPRESS)  # state saved by restart()
     args = ap.parse_args()
     state = None
@@ -1619,6 +1765,10 @@ def main():
 
     def ui(scr):
         app = App(scr, root, args.follow)
+        saved = load_settings().get("tree_width")
+        want = saved if isinstance(saved, (int, float)) and 0.05 <= saved <= 0.95 else (args.width or 0.25)
+        # After a self-restart the pane is already laid out: only watch.
+        app.width = Width(app.viewer.me, want, fixing=not state)
         if state:
             app.restore(state)
         elif start != root:

@@ -9,17 +9,20 @@
 -- Options (all optional):
 --   key           "cmd+shift+e"     open / focus / close the tree
 --   find_key      "cmd+shift+o"     Go to File: fuzzy-find a file by path
---   width         0.25              share of the tab the tree opens at
+--   width         0.25              share of the tab the first tree opens at; after
+--                                   that a tree opens as wide as you last made one
 --   step          0.05              how much the resize keys change it
 --   min_width     0.10, max_width 0.60
 --   narrower_key  "ctrl+cmd+left",  wider_key "ctrl+cmd+right"
 --   editor_keys   true              pass Cmd+S, Cmd+Z, Shift+Cmd+Z to the viewer
 --   icons         true              file type icons (Nerd Font glyphs)
+--   external_editor false           e and Enter open your $EDITOR instead of the built-in editor
 --   python        "python3"         the interpreter that runs the tree
 --   script        <root>/frex/tree.py
 -- Set a key to false to leave it unbound.
 --
--- The frex_tree action opens a tree pane on the left of the current tab,
+-- The frex_tree action opens a tree pane on the left of the current tab (or
+-- the right, if you moved the last one there with Move Pane),
 -- focuses it if it is open but not focused, and closes it if it is focused.
 -- The tree follows the directory of the terminal it was opened from.
 
@@ -97,15 +100,31 @@ local function cwd_of(block_id)
   local p = rex.block.call(TERMINAL, "process", { block_id = block_id })
   if p and p.foreground and p.foreground.cwd then return p.foreground.cwd end
   if p and p.ancestors and p.ancestors[1] then return p.ancestors[1].cwd end
-  return os.getenv("HOME")
+  -- With no process cwd, let Rex choose the pane cwd and tree.py discover it.
+  return nil
 end
 
--- The split whose left side is the tree, found in the tab's layout.
+-- The split with the tree on one side, found in the tab's layout, and which side.
 local function tree_split(node, tree)
   if not node or not node.split then return nil end
   local s = node.split
-  if s.direction == "horizontal" and s.before and s.before.block_id == tree then return s end
-  return tree_split(s.before, tree) or tree_split(s.after, tree)
+  if s.direction == "horizontal" then
+    if s.before and s.before.block_id == tree then return s, "left" end
+    if s.after and s.after.block_id == tree then return s, "right" end
+  end
+  local f, side = tree_split(s.before, tree)
+  if f then return f, side end
+  return tree_split(s.after, tree)
+end
+
+-- The side the last tree was on: the tree saves it when you move it (Move Pane).
+local function saved_side()
+  local base = os.getenv("XDG_STATE_HOME") or ((os.getenv("HOME") or "") .. "/.local/state")
+  local f = io.open(base .. "/frex/settings.json", "r")
+  if not f then return "left" end
+  local text = f:read("*a") or ""
+  f:close()
+  return text:match('"tree_side"%s*:%s*"right"') and "right" or "left"
 end
 
 local function first_block(node)
@@ -122,15 +141,17 @@ local function resize_tree(ctx, delta, opts)
   for _, w in ipairs(view and view.windows or {}) do
     if w.window_id == focused.window_id then
       for _, layer in ipairs(w.layers or {}) do
-        local s = layer.kind == "tiled" and tree_split(layer.layout, tree)
+        local s, side
+        if layer.kind == "tiled" then s, side = tree_split(layer.layout, tree) end
         if s then
+          local share = side == "left" and (s.ratio or 0.25) or 1 - (s.ratio or 0.75)
           local ratio = math.max(opts.min_width or 0.10,
-                        math.min(opts.max_width or 0.60, (s.ratio or 0.25) + delta))
+                        math.min(opts.max_width or 0.60, share + delta))
           local _, err = rex.session.resize_pane{
             direction = "horizontal",
-            before_block_id = tree,
-            after_block_id = first_block(s.after),
-            ratio = ratio,
+            before_block_id = side == "left" and tree or first_block(s.before),
+            after_block_id = side == "left" and first_block(s.after) or tree,
+            ratio = side == "left" and ratio or 1 - ratio,
           }
           if err then error(err, 0) end
           return { ratio = ratio }
@@ -147,27 +168,47 @@ function M.setup(opts)
   assert(script, "frex.setup: can't find tree.py; pass script = \"/path/to/frex/tree.py\"")
   local python = opts.python or "python3"
 
-  -- A new tree on the left of the tab. With only frex panes left in the tab,
+  -- A new tree on the left of the tab, or the right if the last one was moved
+  -- there. With only frex panes left in the tab,
   -- it goes next to the viewer and follows nothing. `extra` adds arguments.
   local function open_tree(focused, extra)
     local win = focused.window_id
     local anchor = terminal_in(win, focused.block_id)
     local cwd = cwd_of(anchor or focused.block_id)
-    local command = { python, script }
-    if opts.icons == false then  -- frex reads FREX_ICONS; env sets it for the tree
-      command = { "env", "FREX_ICONS=0", python, script }
+    -- frex reads these from its environment; env sets them for the tree,
+    -- and the tree passes them on to the viewer.
+    local command = { "env" }
+    if opts.icons == false then command[#command + 1] = "FREX_ICONS=0" end
+    if opts.external_editor then command[#command + 1] = "FREX_EXTERNAL_EDITOR=1" end
+    local home = os.getenv("HOME")
+    if not opts.script and home and root == home .. "/.local/share/frex" then
+      -- Rex evaluates this config on the client but runs the command on the
+      -- pane host. Resolve the standard install path in that host's shell.
+      command[#command + 1] = "sh"
+      command[#command + 1] = "-c"
+      command[#command + 1] = 'python=$1; shift; exec "$python" "${FREX_HOME:-$HOME/.local/share/frex}/frex/tree.py" "$@"'
+      command[#command + 1] = "frex"
+      command[#command + 1] = python
+    else
+      command[#command + 1] = python
+      command[#command + 1] = script
     end
+    -- The tree sizes itself: the width you last gave a tree, else this one.
+    command[#command + 1] = "--width"
+    command[#command + 1] = tostring(opts.width or opts.ratio or 0.25)
     for _, a in ipairs(extra or {}) do command[#command + 1] = a end
     if anchor then
       command[#command + 1] = "--follow"
       command[#command + 1] = anchor
     end
     command[#command + 1] = cwd
+    local right = saved_side() == "right"
+    local width = opts.width or opts.ratio or 0.25
     local res, err = rex.session.new_split{
       anchor_id = layout_root(win, focused.block_id),
       direction = "horizontal",
-      side = "before",
-      ratio = opts.width or opts.ratio or 0.25,
+      side = right and "after" or "before",
+      ratio = right and 1 - width or width,
       focus = true,
       layout = {
         block = {

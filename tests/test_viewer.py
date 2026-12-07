@@ -154,7 +154,15 @@ class EditBuffer(unittest.TestCase):
 class Editing(unittest.TestCase):
     """The App, without a terminal: clicks, prompts, saving."""
 
+    def restore_editor(self):
+        for k, val in self.env.items():
+            if val is not None:
+                os.environ[k] = val
+
     def setUp(self):
+        # These test the built-in editor: not opted in to $EDITOR.
+        self.env = {k: os.environ.pop(k, None) for k in ("VISUAL", "EDITOR", "FREX_EXTERNAL_EDITOR")}
+        self.addCleanup(self.restore_editor)
         self.dir = tempfile.mkdtemp(prefix="frex-test-")
         self.path = os.path.join(self.dir, "app.py")
         with open(self.path, "w") as f:
@@ -309,3 +317,42 @@ class BranchBase(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExternalEditor(unittest.TestCase):
+    def setUp(self):
+        self.old = {k: os.environ.get(k) for k in ("VISUAL", "EDITOR", "FREX_EXTERNAL_EDITOR")}
+
+    def tearDown(self):
+        for k, val in self.old.items():
+            if val is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = val
+
+    def test_visual_then_editor_then_none(self):
+        os.environ.pop("VISUAL", None)
+        os.environ.pop("EDITOR", None)
+        self.assertEqual(v.user_editor(), "")
+        os.environ["EDITOR"] = "nvim"
+        self.assertEqual(v.user_editor(), "nvim")
+        os.environ["VISUAL"] = "hx"
+        self.assertEqual(v.user_editor(), "hx")
+
+    def test_only_when_opted_in(self):
+        os.environ.pop("VISUAL", None)
+        os.environ["EDITOR"] = "nvim"
+        os.environ.pop("FREX_EXTERNAL_EDITOR", None)
+        self.assertEqual(v.external_editor(), "")      # set, but not opted in
+        os.environ["FREX_EXTERNAL_EDITOR"] = "1"
+        self.assertEqual(v.external_editor(), "nvim")
+        os.environ.pop("EDITOR")
+        self.assertEqual(v.external_editor(), "")      # opted in, nothing set
+
+    def test_line_arguments(self):
+        self.assertEqual(v.editor_args("vim", "a.py", 42), ["+42", "a.py"])
+        self.assertEqual(v.editor_args("/opt/homebrew/bin/nvim -u NONE", "a.py", 42), ["+42", "a.py"])
+        self.assertEqual(v.editor_args("hx", "a.py", 42), ["a.py:42"])
+        self.assertEqual(v.editor_args("code --wait", "a.py", 42), ["-g", "a.py:42"])
+        self.assertEqual(v.editor_args("someeditor", "a.py", 42), ["a.py"])
+        self.assertEqual(v.editor_args("vim", "a.py", 1), ["a.py"])
