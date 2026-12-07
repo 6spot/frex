@@ -51,6 +51,7 @@ from collections import namedtuple
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import icons  # noqa: E402  (next to this file)
 import keys  # noqa: E402
+from gitbin import GIT  # noqa: E402
 
 try:
     from pygments import lex
@@ -721,7 +722,7 @@ class Doc:
     def head_lines(self):
         """The file's lines at the compared revision, or None if git doesn't have it."""
         try:
-            r = subprocess.run(["git", "show", self.rev + ":./" + self.name], cwd=os.path.dirname(self.path),
+            r = subprocess.run([GIT, "show", self.rev + ":./" + self.name], cwd=os.path.dirname(self.path),
                                capture_output=True, timeout=5)
         except (OSError, subprocess.TimeoutExpired):
             return None
@@ -842,7 +843,7 @@ class Doc:
         """Lines changed since the compared revision, like IntelliJ's gutter: {line: add|mod|del}."""
         r = None
         try:
-            r = subprocess.run(["git", "diff", "-U0", "--no-color", "--no-ext-diff", self.rev, "--", self.path],
+            r = subprocess.run([GIT, "diff", "-U0", "--no-color", "--no-ext-diff", self.rev, "--", self.path],
                                cwd=self.cwd, capture_output=True, timeout=5)
         except (OSError, subprocess.TimeoutExpired):
             pass
@@ -2024,9 +2025,9 @@ class App:
                 if d.kind is None:
                     d.diff = None
                 elif d.kind == "unversioned":
-                    d.diff = ["git", "diff", "--no-index", "--", "/dev/null", d.path]
+                    d.diff = [GIT, "diff", "--no-index", "--", "/dev/null", d.path]
                 else:
-                    d.diff = ["git", "diff", "-M", rev, "--", d.path]
+                    d.diff = [GIT, "diff", "-M", rev, "--", d.path]
             if d.show_diff and not d.diff:
                 d.show_diff = False
             # A restart rebuilds tabs from their message: keep it in step.
