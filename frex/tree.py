@@ -30,6 +30,7 @@ from urllib.parse import unquote, urlparse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import icons  # noqa: E402  (next to this file)
 import keys  # noqa: E402
+from gitbin import GIT  # noqa: E402
 
 # ---------------------------------------------------------------- git status
 
@@ -72,7 +73,7 @@ def save_settings(**changes):
 
 def git(root, *args, timeout=10):
     try:
-        r = subprocess.run(["git", *args], cwd=root, capture_output=True, timeout=timeout)
+        r = subprocess.run([GIT, *args], cwd=root, capture_output=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
@@ -387,7 +388,7 @@ def list_files(root):
     """Every file under `root`, relative to it: git's view (tracked and untracked,
     not ignored) in a repository, otherwise a walk that skips the usual heavy dirs."""
     try:
-        r = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        r = subprocess.run([GIT, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
                            cwd=root, capture_output=True, timeout=30)
         if r.returncode == 0:
             return sorted({p for p in r.stdout.decode("utf-8", "replace").split("\0") if p})
@@ -663,11 +664,11 @@ def initial_cwd(block_id):
 def diff_argv(tree, row):
     kind, _ = tree.status.of(row.rel, False)
     if kind == UNVERSIONED:
-        return ["git", "diff", "--no-index", "--color=always", "--", "/dev/null", row.rel]
+        return [GIT, "diff", "--no-index", "--color=always", "--", "/dev/null", row.rel]
     if tree.branch_mode and tree.status.merge_base:
-        return ["git", "diff", "--color=always", "-M", tree.status.merge_base, "--", row.rel]
+        return [GIT, "diff", "--color=always", "-M", tree.status.merge_base, "--", row.rel]
     has_head = git(tree.root, "rev-parse", "--verify", "-q", "HEAD") is not None
-    return ["git", "diff", "--color=always", *(["HEAD"] if has_head else ["--cached"]), "--", row.rel]
+    return [GIT, "diff", "--color=always", *(["HEAD"] if has_head else ["--cached"]), "--", row.rel]
 
 
 class CodeWatch:
