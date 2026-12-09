@@ -165,6 +165,50 @@ def numstat(root: str, rev: str) -> dict:
     return stats
 
 
+def human_size(n: float) -> str:
+    """1023 B, 4.2 KB, 17 MB: a file size the way a file manager shows it."""
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "TB":
+            break
+        n /= 1024
+    else:
+        unit = "TB"
+    if unit == "B":
+        return f"{int(n)} B"
+    return f"{n:.1f} {unit}" if n < 10 else f"{n:.0f} {unit}"
+
+
+class BinarySizes:
+    """The size of each binary file, for the tree's right column.
+
+    Binary means a NUL byte in the first 8 KB, as in the preview and the
+    viewer. A file is only read again when its size or mtime changes.
+    """
+
+    def __init__(self) -> None:
+        self.seen = {}  # path -> ((mtime_ns, size), size text or None)
+
+    def of(self, path: str) -> "str | None":
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None
+        stamp = (st.st_mtime_ns, st.st_size)
+        hit = self.seen.get(path)
+        if hit and hit[0] == stamp:
+            return hit[1]
+        text = None
+        if st.st_size:
+            try:
+                with open(path, "rb") as f:
+                    if b"\0" in f.read(8192):
+                        text = human_size(st.st_size)
+            except OSError:
+                pass
+        self.seen[path] = (stamp, text)
+        return text
+
+
 def count_lines(path: str, limit: int = 1 << 20) -> "tuple | None":
     """(lines, 0) for an untracked text file, None if binary or too large."""
     try:
@@ -893,6 +937,7 @@ class App:
         self.preview_diff = False
         self.preview_scroll = 0
         self.preview_cache = (None, None, [])
+        self.sizes = BinarySizes()
         self.help = False
         self.keys = keys.KeyMap("tree")
         self.msg = self.keys.errors[0] if self.keys.errors else ""
@@ -1633,6 +1678,12 @@ class App:
                     if minus:
                         self.put(y, sx + len(text) - len(minus), minus,
                                  attr if selected else self.attr.get(DIFF_DEL, 0), len(minus))
+            elif not row.is_dir and not row.deleted:
+                # Binary files have no line counts; their size goes there instead.
+                size = self.sizes.of(row.path)
+                sx = width - 4 - len(size) if size else 0
+                if size and sx > x + len(name):
+                    self.put(y, sx, size, attr if attr & curses.A_REVERSE else self.attr.get(DIM, 0), len(size))
             if code:
                 self.put(y, width - 3, code, attr, 3)
 
