@@ -350,12 +350,44 @@ class NarrowRows(unittest.TestCase):
             app.tree.status = t.Status.load(d)
             app.finder, app.rows, app.sel, app.top, app.attr = None, [], 0, 0, {}
             app.show_icons, app.line_counts, app.overlay, app.help = False, True, [], False
+            app.sizes = t.BinarySizes()
             app.rebuild()
             app.draw_tree(30)
             self.assertEqual(app.scr.text(1), "   short.py                ??")
             self.assertEqual(app.scr.text(2), "   WorkspaceRepositoryImp… ??")
         finally:
             shutil.rmtree(d, ignore_errors=True)
+
+
+@unittest.skipIf(shutil.which("git") is None, "needs git")
+class BinarySize(unittest.TestCase):
+    def test_binary_files_show_their_size(self):
+        d = tempfile.mkdtemp(prefix="frex-test-")
+        try:
+            with open(os.path.join(d, "logo.png"), "wb") as f:
+                f.write(b"\x89PNG\0" + bytes(4300))
+            with open(os.path.join(d, "notes.txt"), "w") as f:
+                f.write("text\n" * 900)
+            open(os.path.join(d, "empty.bin"), "w").close()
+            subprocess.run(["git", "init", "-q"], cwd=d, check=True)
+            app = t.App.__new__(t.App)
+            app.scr, app.tree = Screen(6, 40), t.Tree(d)
+            app.tree.status = t.Status.load(d)
+            app.finder, app.rows, app.sel, app.top, app.attr = None, [], 0, 0, {}
+            app.show_icons, app.line_counts, app.overlay, app.help = False, False, [], False
+            app.sizes = t.BinarySizes()
+            app.rebuild()
+            app.draw_tree(40)
+            rows = {app.scr.text(y).split()[0]: app.scr.text(y) for y in range(1, 4)}
+            self.assertTrue(rows["logo.png"].endswith("4.2 KB ??"))
+            self.assertNotIn("KB", rows["notes.txt"])   # text: no size
+            self.assertNotIn(" B ", rows["empty.bin"])  # empty: nothing to say
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_human_size(self):
+        self.assertEqual([t.human_size(n) for n in (512, 4300, 10240, 17 << 20)],
+                         ["512 B", "4.2 KB", "10 KB", "17 MB"])
 
 
 class Reveal(unittest.TestCase):
