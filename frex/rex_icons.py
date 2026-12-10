@@ -126,11 +126,11 @@ NAME = {
 }
 
 
-def enabled():
+def enabled() -> bool:
     return os.environ.get("FREX_ICON_STYLE", "rex").lower() != "classic"
 
 
-def apply(ns):
+def apply(ns: dict) -> None:
     """Overlay the Rex full-size icon set onto frex/icons.py's module namespace."""
     if not enabled():
         return

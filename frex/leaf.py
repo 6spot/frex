@@ -7,6 +7,13 @@ import json
 import os
 import shutil
 import subprocess
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from tree import App as TreeApp
+    from tree import Row, Status
+    from viewer import App as ViewerApp
+    from viewer import Doc
 
 VIEWER_LABEL = "Viewer"
 LEAF_HEIGHT_PCT = 65  # matches tree.py's VIEWER_HEIGHT
@@ -38,7 +45,7 @@ FALLBACK_BINS = (
 )
 
 
-def find_bin():
+def find_bin() -> "str | None":
     """Return the path to the `leaf` executable, or None if unavailable."""
     env_bin = os.environ.get("FREX_LEAF_BIN")
     if env_bin and os.access(env_bin, os.X_OK):
@@ -52,12 +59,12 @@ def find_bin():
     return None
 
 
-def auto_enabled():
+def auto_enabled() -> bool:
     """Whether Enter on rich/binary formats automatically routes to Leaf."""
     return os.environ.get("FREX_LEAF_AUTO", "1").lower() not in ("0", "false", "no", "off")
 
 
-def should_open(path, bin_path=None):
+def should_open(path: "str | None", bin_path: "str | None" = None) -> bool:
     """True when `path` should automatically open in Leaf instead of frex's viewer."""
     if not path or not auto_enabled():
         return False
@@ -67,7 +74,7 @@ def should_open(path, bin_path=None):
     return (bin_path if bin_path is not None else find_bin()) is not None
 
 
-def open_argv(path, bin_path=None):
+def open_argv(path: str, bin_path: "str | None" = None) -> "tuple[list[str], str]":
     """Build (argv, pane_label) to open `path` in Leaf."""
     exe = bin_path or find_bin() or "leaf"
     ext = os.path.splitext(path)[1].lower()
@@ -79,7 +86,14 @@ def open_argv(path, bin_path=None):
     return [exe, "open", path], label
 
 
-def review_argv(row=None, branch_mode=False, base=None, changed=False, reply_to=None, bin_path=None):
+def review_argv(
+    row: "Row | None" = None,
+    branch_mode: bool = False,
+    base: "str | None" = None,
+    changed: bool = False,
+    reply_to: "str | None" = None,
+    bin_path: "str | None" = None,
+) -> "tuple[list[str], str]":
     """Build (argv, pane_label) for `leaf review`."""
     exe = bin_path or find_bin() or "leaf"
     cmd = [exe, "review"]
@@ -97,7 +111,7 @@ def review_argv(row=None, branch_mode=False, base=None, changed=False, reply_to=
     return cmd, "review"
 
 
-def plan_argv(path, reply_to=None, bin_path=None):
+def plan_argv(path: str, reply_to: "str | None" = None, bin_path: "str | None" = None) -> "tuple[list[str], str]":
     """Build (argv, pane_label) for `leaf plan`."""
     exe = bin_path or find_bin() or "leaf"
     cmd = [exe, "plan"]
@@ -107,7 +121,7 @@ def plan_argv(path, reply_to=None, bin_path=None):
     return cmd, f"plan:{os.path.basename(path)}"
 
 
-def list_blocks(rex_bin):
+def list_blocks(rex_bin: str) -> list:
     """Return the list of Rex blocks, or an empty list on error."""
     try:
         r = subprocess.run([rex_bin, "block", "ls", "--json"], capture_output=True, timeout=5)
@@ -117,7 +131,12 @@ def list_blocks(rex_bin):
     return data.get("blocks", []) if isinstance(data, dict) else data
 
 
-def pick_placement(blocks, me=None, anchor=None, viewer=None):
+def pick_placement(
+    blocks: list,
+    me: "str | None" = None,
+    anchor: "str | None" = None,
+    viewer: "str | None" = None,
+) -> "list[list[str]]":
     """Return ordered `rex run` split flag lists that keep the tree + agent layout intact.
 
     Preference order in the current Rex tab:
@@ -145,7 +164,15 @@ def pick_placement(blocks, me=None, anchor=None, viewer=None):
     return places
 
 
-def launch(argv, label, cwd=None, anchor=None, me=None, viewer=None, rex_bin=None):
+def launch(
+    argv: list,
+    label: str,
+    cwd: "str | None" = None,
+    anchor: "str | None" = None,
+    me: "str | None" = None,
+    viewer: "str | None" = None,
+    rex_bin: "str | None" = None,
+) -> "str | None":
     """Open `argv` in a new Rex pane placed cleanly beside Viewer or above the anchor."""
     rex = rex_bin or shutil.which("rex")
     if not rex or not (me or anchor or viewer):
@@ -169,7 +196,7 @@ def launch(argv, label, cwd=None, anchor=None, me=None, viewer=None, rex_bin=Non
     return err
 
 
-def open_row(app, row):
+def open_row(app: "TreeApp", row: "Row | None") -> bool:
     """Open `row` from the tree in Leaf and report status on `app`."""
     if not row or row.is_dir or row.deleted:
         app.say("select a file to open in Leaf")
@@ -184,12 +211,12 @@ def open_row(app, row):
     return True
 
 
-def _has_reviewable_changes(status):
+def _has_reviewable_changes(status: "Status") -> bool:
     entries = list(getattr(status, "files", {}).values()) + list(getattr(status, "dirs", {}).values())
     return any(xy != "!!" for _, xy in entries)
 
 
-def handle_tree(app, act, row):
+def handle_tree(app: "TreeApp", act: str, row: "Row | None") -> bool:
     """Handle Leaf actions dispatched from frex/tree.py. Return True if handled."""
     if act == "leaf_open":
         return open_row(app, row)
@@ -235,7 +262,7 @@ def handle_tree(app, act, row):
     return False
 
 
-def handle_viewer(viewer_app, act, doc):
+def handle_viewer(viewer_app: "ViewerApp", act: str, doc: "Doc | None") -> bool:
     """Handle Leaf actions dispatched from frex/viewer.py. Return True if handled."""
     if act != "leaf_open":
         return False
