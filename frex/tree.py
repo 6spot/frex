@@ -1038,7 +1038,7 @@ class App:
         self.scr.timeout(150)
         # Bracketed paste: a file dropped from Finder arrives as one paste of its
         # path, instead of keystrokes ("/" would open Go to File).
-        sys.stdout.write("\x1b[?2004h\x1b[?1003l")  # and no motion reports left from a restart
+        sys.stdout.write("\x1b[?2004h")
         sys.stdout.flush()
         self.attr = {}
         if not curses.has_colors():
@@ -1612,7 +1612,10 @@ class App:
         self.track_motion(True)
 
     def track_motion(self, on: bool):
-        sys.stdout.write("\x1b[?1003h" if on else "\x1b[?1003l")
+        # The terminal keeps one mouse tracking setting: turning any mode off
+        # (?1003l) turns the mouse off entirely, clicks too. So motion ends by
+        # going back to plain click tracking (1000, what curses asked for).
+        sys.stdout.write("\x1b[?1003h" if on else "\x1b[?1000h")
         sys.stdout.flush()
 
     def end_drop(self):
