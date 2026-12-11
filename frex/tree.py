@@ -31,6 +31,7 @@ from urllib.parse import unquote, urlparse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import icons  # noqa: E402  (next to this file)
 import keys  # noqa: E402
+import errlog  # noqa: E402
 from gitbin import GIT  # noqa: E402
 
 # ---------------------------------------------------------------- git status
@@ -560,18 +561,24 @@ def serve(path: str, out: queue.Queue):
     except OSError:
         return
     while True:
-        conn, _ = srv.accept()
-        with conn:
-            data = b""
-            while not data.endswith(b"\n"):
-                chunk = conn.recv(65536)
-                if not chunk:
-                    break
-                data += chunk
-            try:
-                out.put(json.loads(data))
-            except ValueError:
-                pass
+        # A failed accept or a dropped connection is skipped, never fatal: after
+        # the Mac sleeps, accept() can fail with ECONNABORTED (issue #6).
+        try:
+            conn, _ = srv.accept()
+        except OSError:
+            time.sleep(0.2)
+            continue
+        try:
+            with conn:
+                data = b""
+                while not data.endswith(b"\n"):
+                    chunk = conn.recv(65536)
+                    if not chunk:
+                        break
+                    data += chunk
+            out.put(json.loads(data))
+        except (OSError, ValueError):
+            pass
 
 
 VIEWER_HEIGHT = 0.65  # share of the terminal's column the viewer takes
@@ -953,6 +960,9 @@ def key_name(key: int) -> "str | None":
     return None
 
 
+# A main loop gap this long (seconds) means the machine slept: repaint everything.
+SLEPT = 5
+
 # How long after a drop the first pointer move still says where it landed.
 AIM_WINDOW = 2.0
 
@@ -1232,7 +1242,14 @@ class App:
 
     def run(self):
         self.rebuild()
+        last = time.monotonic()
         while True:
+            now = time.monotonic()
+            if now - last > SLEPT:
+                # The loop stood still (the Mac slept): paint every cell again, in
+                # case anything wrote to the pane meanwhile.
+                self.scr.clearok(True)
+            last = now
             self.poll()
             self.draw()
             key = self.scr.getch()
@@ -1441,6 +1458,7 @@ class App:
             self.refresh_status()
             self.rebuild()
         elif act == "refresh":
+            self.scr.clearok(True)  # and repaint the whole pane
             self.tree.cache.clear()
             self.refresh_status()
             self.say("refreshing")
@@ -2056,6 +2074,7 @@ def main():
     ap.add_argument("--width", type=float, help="share of the tab to open at, until you resize it")
     ap.add_argument("--restore", help=argparse.SUPPRESS)  # state saved by restart()
     args = ap.parse_args()
+    errlog.install("tree")
     state = None
     if args.restore:
         try:
