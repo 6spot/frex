@@ -390,6 +390,33 @@ class BinarySize(unittest.TestCase):
                          ["512 B", "4.2 KB", "10 KB", "17 MB"])
 
 
+class DropFromFinder(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="frex-test-")
+        self.a = os.path.join(self.dir, "my logo.png")
+        self.b = os.path.join(self.dir, "notes.txt")
+        for p in (self.a, self.b):
+            open(p, "w").close()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def test_one_path_as_rex_sends_it(self):
+        self.assertEqual(t.parse_drop(self.b), [self.b])
+        self.assertEqual(t.parse_drop(self.a), [self.a])          # a space, unescaped
+
+    def test_several_files_however_they_come(self):
+        escaped = self.a.replace(" ", "\\ ") + " " + self.b
+        self.assertEqual(t.parse_drop(escaped), [self.a, self.b])  # shell escapes
+        self.assertEqual(t.parse_drop(f"'{self.a}' '{self.b}'"), [self.a, self.b])
+        self.assertEqual(t.parse_drop(self.a + "\n" + self.b), [self.a, self.b])
+        self.assertEqual(t.parse_drop("file://" + self.a.replace(" ", "%20")), [self.a])
+
+    def test_text_that_isnt_files(self):
+        self.assertEqual(t.parse_drop("hello world"), [])
+        self.assertEqual(t.parse_drop(self.b + " /no/such/file"), [])
+        self.assertEqual(t.parse_drop("notes.txt"), [])           # relative: not a drop
+        self.assertEqual(t.parse_drop(""), [])
+
+
 class Reveal(unittest.TestCase):
     def test_reveal_opens_folders_and_selects(self):
         d = tempfile.mkdtemp(prefix="frex-test-")

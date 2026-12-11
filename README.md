@@ -141,6 +141,10 @@ git config frex.base develop
 
 On `main` itself the view shows just your uncommitted work. With no shared history (a shallow clone, say) the tree says so and stays on HEAD.
 
+### Dropping files from Finder
+
+Drag files or folders from Finder onto the tree to copy them into the project. A terminal is told what was dropped, not where, so frex asks: the bottom line says `Copy logo.png to src/assets/`. The folder is the one under the pointer when you first move the mouse after letting go (within two seconds), else the selected one (or the selected file's). Pick another one by clicking it or moving with the usual keys, or press `/` to find a folder by name. `Enter`, or a double-click, copies; `Esc` cancels. Files are always copied, never moved. If a name is already taken, frex asks: `y` replace, `n` skip, `a` replace all, `Esc` stop. The copies show up as untracked, so git tells you what came in.
+
 ## Go to File
 
 **Cmd+Shift+O** from any pane in the tab, or `/` in the tree, opens a fuzzy finder over every file in the project, like IntelliJ's Go to File. It searches git's view of the project, tracked and untracked files but not ignored ones. Outside git it walks the directory and skips `node_modules`, `target`, `build` and the like. If the tab has no tree yet, one opens, already in the finder.
