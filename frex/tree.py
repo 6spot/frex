@@ -18,6 +18,7 @@ import json
 import os
 import queue
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -31,6 +32,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import icons  # noqa: E402  (next to this file)
 import keys  # noqa: E402
 import leaf  # noqa: E402
+import errlog  # noqa: E402
 from gitbin import GIT  # noqa: E402
 
 # ---------------------------------------------------------------- git status
@@ -164,6 +166,35 @@ def numstat(root: str, rev: str) -> dict:
             except ValueError:
                 continue
     return stats
+
+
+def parse_drop(text: str) -> list:
+    """The files a drop from Finder pasted, as absolute paths, or [] if it isn't one.
+
+    Rex pastes a dropped file's path (bracketed paste, no position). Several
+    files may come space-separated with shell escapes, or one per line, or
+    as file:// URLs; whichever way, every piece must be a file that exists.
+    """
+    text = text.strip().replace("\r", "\n")
+    if not text:
+        return []
+
+    def norm(p: str) -> str:
+        p = p.strip()
+        if p.startswith("file://"):
+            p = unquote(urlparse(p).path)
+        return os.path.expanduser(p)
+
+    ways = [[text], text.split("\n")]
+    try:
+        ways.append(shlex.split(text))
+    except ValueError:
+        pass
+    for pieces in ways:
+        paths = [norm(p) for p in pieces if p.strip()]
+        if paths and all(os.path.isabs(p) and os.path.lexists(p) for p in paths):
+            return [p.rstrip("/") or "/" for p in paths]
+    return []
 
 
 def human_size(n: float) -> str:
@@ -531,18 +562,24 @@ def serve(path: str, out: queue.Queue):
     except OSError:
         return
     while True:
-        conn, _ = srv.accept()
-        with conn:
-            data = b""
-            while not data.endswith(b"\n"):
-                chunk = conn.recv(65536)
-                if not chunk:
-                    break
-                data += chunk
-            try:
-                out.put(json.loads(data))
-            except ValueError:
-                pass
+        # A failed accept or a dropped connection is skipped, never fatal: after
+        # the Mac sleeps, accept() can fail with ECONNABORTED (issue #6).
+        try:
+            conn, _ = srv.accept()
+        except OSError:
+            time.sleep(0.2)
+            continue
+        try:
+            with conn:
+                data = b""
+                while not data.endswith(b"\n"):
+                    chunk = conn.recv(65536)
+                    if not chunk:
+                        break
+                    data += chunk
+            out.put(json.loads(data))
+        except (OSError, ValueError):
+            pass
 
 
 VIEWER_HEIGHT = 0.65  # share of the terminal's column the viewer takes
@@ -924,6 +961,17 @@ def key_name(key: int) -> "str | None":
     return None
 
 
+# A main loop gap this long (seconds) means the machine slept: repaint everything.
+SLEPT = 5
+
+# How long after a drop the first pointer move still says where it landed.
+AIM_WINDOW = 2.0
+
+# Keys that still work while a drop waits for its folder: moving around.
+DROP_KEYS = {"down", "up", "page_down", "page_up", "top", "bottom", "expand", "collapse",
+             "find", "changes", "ignored", "refresh", "help", "root_up", "root_here"}
+
+
 class App:
     def __init__(self, scr: "curses.window", root: str, follow: "str | None"):
         self.scr = scr
@@ -944,6 +992,9 @@ class App:
         self.msg = self.keys.errors[0] if self.keys.errors else ""
         self.msg_at = time.time()
         self.last_click = (None, 0)
+        self.drop = None     # files dropped from Finder, waiting for a folder: {"paths": [...]}
+        self.ask = None      # a question on the bottom line: (text, the file it's about)
+        self.copying = None  # copies still to make: {"todo", "done", "all", "where"}
         self.show_icons = icons.enabled()
         self.finder = None     # the Go to File prompt while it's open
         self.files = (None, 0.0, [])  # (root, when, relative paths) for it
@@ -986,6 +1037,10 @@ class App:
         curses.mousemask(curses.ALL_MOUSE_EVENTS | curses.REPORT_MOUSE_POSITION)
         curses.mouseinterval(0)
         self.scr.timeout(150)
+        # Bracketed paste: a file dropped from Finder arrives as one paste of its
+        # path, instead of keystrokes ("/" would open Go to File).
+        sys.stdout.write("\x1b[?2004h")
+        sys.stdout.flush()
         self.attr = {}
         if not curses.has_colors():
             return
@@ -1191,12 +1246,27 @@ class App:
 
     def run(self):
         self.rebuild()
+        last = time.monotonic()
         while True:
+            now = time.monotonic()
+            if now - last > SLEPT:
+                # The loop stood still (the Mac slept): paint every cell again, in
+                # case anything wrote to the pane meanwhile.
+                self.scr.clearok(True)
+            last = now
             self.poll()
             self.draw()
             key = self.scr.getch()
             if key == -1:
                 continue
+            if key == 27:
+                paste = self.read_paste()
+                if paste == "":
+                    continue  # a mouse report, already handled
+                if paste is not None:
+                    self.help = False
+                    self.on_paste(paste)
+                    continue
             if self.help:
                 self.help = False
                 continue
@@ -1251,6 +1321,7 @@ class App:
                 break
             self.files = (root, time.time(), files)
             if self.finder is not None and root == self.tree.root:
+                files = self.finder_items(files)
                 self.finder["files"] = files
                 self.finder["low"] = [f.lower() for f in files]
                 self.update_finder()
@@ -1287,8 +1358,19 @@ class App:
         if key == curses.KEY_RESIZE:
             self.width.resized()
             return None
+        if self.ask is not None:
+            return self.answer(key)
         if self.finder is not None:
             return self.handle_finder(key)
+        if self.drop is not None and key != curses.KEY_MOUSE:
+            if key == 27:
+                self.end_drop()
+                self.say("Drop cancelled")
+                return None
+            if key in (10, 13, curses.KEY_ENTER):
+                return self.copy_drop()
+            if self.keys.get(key_name(key)) not in DROP_KEYS:
+                return None  # while a drop waits, keys only move around
         row = self.current()
         n = len(self.rows)
         if key == curses.KEY_MOUSE:
@@ -1380,6 +1462,7 @@ class App:
             self.refresh_status()
             self.rebuild()
         elif act == "refresh":
+            self.scr.clearok(True)  # and repaint the whole pane
             self.tree.cache.clear()
             self.refresh_status()
             self.say("refreshing")
@@ -1398,6 +1481,7 @@ class App:
         self.finder = {"query": "", "sel": 0, "top": 0, "results": [], "files": None, "low": None}
         cached_root, when, files = self.files
         if cached_root == root:
+            files = self.finder_items(files)
             self.finder["files"], self.finder["low"] = files, [f.lower() for f in files]
             self.update_finder()
         if cached_root != root or time.time() - when > 5:  # (re)index in the background
@@ -1454,7 +1538,7 @@ class App:
         elif key in (10, 13, curses.KEY_ENTER, 9):
             if res:
                 _, line = parse_query(f["query"])
-                self.choose(res[f["sel"]][1], line, open_it=key != 9)
+                self.choose(res[f["sel"]][1].rstrip("/"), line, open_it=key != 9 and self.drop is None)
         elif key in (curses.KEY_UP, 16):
             f["sel"] = max(0, f["sel"] - 1)
         elif key in (curses.KEY_DOWN, 14):
@@ -1479,6 +1563,187 @@ class App:
             self.update_finder()
         return None
 
+    # -- dropping files from Finder ---------------------------------------
+
+    def read_paste(self) -> "str | None":
+        """After an ESC: the text of a bracketed paste, or None (the keys go back)."""
+        self.scr.nodelay(True)
+        head = []
+        try:
+            for _ in range(5):
+                c = self.scr.getch()
+                if c == -1:
+                    break
+                head.append(c)
+            if head[:2] == [ord("["), ord("<")]:
+                # An SGR mouse report curses didn't decode: not an Esc. Use it to
+                # aim a drop, otherwise drop it.
+                while head and chr(head[-1]) not in "Mm" and len(head) < 32:
+                    c = self.scr.getch()
+                    if c == -1:
+                        break
+                    head.append(c)
+                m = re.match(r"\[<(\d+);(\d+);(\d+)[Mm]$", "".join(map(chr, head)))
+                if m and self.drop is not None and not self.drop["aimed"]:
+                    self.aim_drop(int(m.group(2)) - 1, int(m.group(3)) - 1)
+                return ""
+            if head != [ord(c) for c in "[200~"]:
+                for c in reversed(head):
+                    curses.ungetch(c)
+                return None
+            self.scr.timeout(1000)  # the rest of the paste is on its way
+            data = bytearray()
+            end = b"\x1b[201~"
+            while not data.endswith(end) and len(data) < 1 << 20:
+                c = self.scr.getch()
+                if c == -1:
+                    break
+                if 0 <= c < 256:
+                    data.append(c)
+            return bytes(data[:-len(end)] if data.endswith(end) else data).decode("utf-8", "replace")
+        finally:
+            self.scr.nodelay(False)
+            self.scr.timeout(150)
+
+    def on_paste(self, text: str):
+        if self.finder is not None:  # pasting into Go to File types it
+            self.finder["query"] += "".join(ch for ch in text if ch.isprintable()).strip()
+            self.update_finder()
+            return
+        paths = parse_drop(text)
+        if not paths:
+            self.say("Drop a file from Finder here to copy it into the project")
+            return
+        self.drop = {"paths": paths, "at": time.time(), "aimed": False}
+        # Rex says what was dropped, not where, and reports no pointer during a
+        # drag. The first move after the drop is the next best thing: ask for
+        # plain pointer movement (1003) until it comes, and select the row under it.
+        self.track_motion(True)
+
+    def track_motion(self, on: bool):
+        # The terminal keeps one mouse tracking setting: turning any mode off
+        # (?1003l) turns the mouse off entirely, clicks too. So motion ends by
+        # going back to plain click tracking (1000, what curses asked for).
+        sys.stdout.write("\x1b[?1003h" if on else "\x1b[?1000h")
+        sys.stdout.flush()
+
+    def end_drop(self):
+        self.drop = None
+        self.track_motion(False)
+
+    def aim_drop(self, x: int, y: int) -> bool:
+        """The first pointer move after a drop selects the row under it. True if it did."""
+        d = self.drop
+        if d is None or d["aimed"]:
+            return False
+        d["aimed"] = True
+        self.track_motion(False)  # one move is all we want
+        if time.time() - d["at"] > AIM_WINDOW:
+            return False  # too late to be where you let go
+        i = self.top + y - 1
+        if 1 <= y and i < len(self.rows) and x < self.tree_width():
+            self.sel = i
+            return True
+        return False
+
+    def drop_target(self) -> str:
+        """The folder a drop goes to: the selected folder, or the selected file's."""
+        row = self.current()
+        if not row:
+            return ""
+        return row.rel if row.is_dir and not row.deleted else os.path.dirname(row.rel)
+
+    def finder_items(self, files: list) -> list:
+        """What Go to File lists: files, or, while a drop waits, their folders."""
+        if self.drop is None:
+            return files
+        dirs = set()
+        for f in files:
+            d = os.path.dirname(f)
+            while d and d not in dirs:
+                dirs.add(d)
+                d = os.path.dirname(d)
+        return sorted(d + "/" for d in dirs)
+
+    def copy_drop(self) -> None:
+        target = self.drop_target()
+        dest_dir = os.path.join(self.tree.root, target)
+        todo = []
+        for src in self.drop["paths"]:
+            real = os.path.realpath(src)
+            if os.path.isdir(src) and (os.path.realpath(dest_dir) + os.sep).startswith(real + os.sep):
+                self.say(f"Can't copy {os.path.basename(src)} into itself")
+                continue
+            todo.append((src, os.path.join(dest_dir, os.path.basename(src))))
+        self.end_drop()
+        self.copying = {"todo": todo, "done": [], "all": False, "where": target}
+        return self.go_on_copying()
+
+    def go_on_copying(self) -> None:
+        c = self.copying
+        while c["todo"]:
+            src, dest = c["todo"][0]
+            if os.path.lexists(dest) and not c["all"]:
+                if os.path.realpath(src) == os.path.realpath(dest):
+                    c["todo"].pop(0)  # dropped onto itself: nothing to do
+                    continue
+                self.ask = (f"{self.tree.rel(dest)} exists. Replace it?   y replace · n skip · a all · esc stop",
+                            src)
+                return None
+            c["todo"].pop(0)
+            self.copy_one(src, dest)
+        self.copying = None
+        self.finish_copy(c)
+        return None
+
+    def answer(self, key: int) -> None:
+        c = self.copying
+        ch = chr(key).lower() if 0 <= key < 256 else ""
+        if key == 27 or c is None:
+            self.ask = self.copying = None
+            if c is not None:
+                self.finish_copy(c, stopped=True)
+            return None
+        if ch not in ("y", "n", "a"):
+            return None
+        self.ask = None
+        src, dest = c["todo"].pop(0)
+        if ch == "a":
+            c["all"] = True
+        if ch in ("y", "a"):
+            self.copy_one(src, dest)
+        return self.go_on_copying()
+
+    def copy_one(self, src: str, dest: str):
+        try:
+            if os.path.isdir(src) and not os.path.islink(src):
+                if os.path.lexists(dest) and not os.path.isdir(dest):
+                    os.remove(dest)
+                shutil.copytree(src, dest, symlinks=True, dirs_exist_ok=True)
+            else:
+                if os.path.isdir(dest) and not os.path.islink(dest):
+                    self.say(f"{os.path.basename(dest)} is a folder there; skipped")
+                    return
+                shutil.copy2(src, dest, follow_symlinks=False)
+            self.copying["done"].append(dest)
+        except OSError as e:
+            self.say(f"Couldn't copy {os.path.basename(src)}: {e.strerror or e}")
+
+    def finish_copy(self, c: dict, stopped: bool = False):
+        done = c["done"]
+        self.tree.cache.clear()
+        self.refresh_status()
+        if done:
+            first = self.tree.rel(done[0])
+            self.tree.reveal(os.path.dirname(first))
+            self.rebuild(keep=first)
+            where = (c["where"] or os.path.basename(self.tree.root)) + "/"
+            n = len(done)
+            what = os.path.basename(done[0]) if n == 1 else f"{n} files"
+            self.say(f"Copied {what} to {where}" + (" (stopped)" if stopped else ""))
+        elif not self.msg or time.time() - self.msg_at > 1:
+            self.say("Nothing copied")
+
     def finder_mouse(self):
         try:
             _, x, y, _, bstate = curses.getmouse()
@@ -1493,13 +1758,17 @@ class App:
             i = f["top"] + y - 2
             if y >= 2 and 0 <= i < len(f["results"]):
                 _, line = parse_query(f["query"])
-                self.choose(f["results"][i][1], line)
+                self.choose(f["results"][i][1].rstrip("/"), line, open_it=self.drop is None)
 
     def mouse(self):
         try:
             _, x, y, _, bstate = curses.getmouse()
         except curses.error:
             return
+        if self.drop is not None and not self.drop["aimed"]:
+            self.aim_drop(x, y)
+            if bstate & curses.REPORT_MOUSE_POSITION:
+                return  # just the move; a click goes on as a click
         if bstate & curses.BUTTON4_PRESSED:
             if self.preview and x >= self.tree_width():
                 self.preview_scroll = max(0, self.preview_scroll - 3)
@@ -1520,7 +1789,10 @@ class App:
         last, at = self.last_click
         now = time.time()
         if i == self.sel and last == i and now - at < 0.6:
-            self.activate(self.rows[i])
+            if self.drop is not None:
+                self.copy_drop()  # double click: copy into this folder
+            else:
+                self.activate(self.rows[i])
             self.last_click = (None, 0)
         elif self.rows[i].is_dir and x < (self.rows[i].depth + 1) * 2:
             self.sel = i
@@ -1563,7 +1835,7 @@ class App:
         f = self.finder
         h = self.scr.getmaxyx()[0]
         dim = self.attr.get(DIM, 0)
-        self.put(0, 0, " Go to file", curses.A_BOLD, width)
+        self.put(0, 0, " Go to folder" if self.drop is not None else " Go to file", curses.A_BOLD, width)
         res = f["results"]
         if f["files"] is None:
             count = "indexing…"
@@ -1607,7 +1879,8 @@ class App:
                 x += 2
         if f["files"] is not None and not res:
             self.put(2, 3, "no matching files", dim, width - 3)
-        self.put(h - 1, 1, "↵ open  tab show in tree  esc cancel", dim, width - 2)
+        hint = "↵ choose folder  esc back" if self.drop is not None else "↵ open  tab show in tree  esc cancel"
+        self.put(h - 1, 1, hint, dim, width - 2)
 
     def draw_header(self, width: int):
         st = self.tree.status
@@ -1755,6 +2028,16 @@ class App:
 
     def draw_footer(self, width: int):
         h = self.scr.getmaxyx()[0]
+        if self.ask is not None:
+            self.put(h - 1, 1, self.ask[0], curses.A_BOLD, width - 2)
+            return
+        if self.drop is not None:
+            paths = self.drop["paths"]
+            what = os.path.basename(paths[0]) + (f" and {len(paths) - 1} more" if len(paths) > 1 else "")
+            where = self.drop_target() or os.path.basename(self.tree.root)
+            self.put(h - 1, 1, f"Copy {what} to {where}/   ↵ copy here · / find folder · esc cancel",
+                     curses.A_BOLD, width - 2)
+            return
         if self.msg and time.time() - self.msg_at < 3:
             self.put(h - 1, 1, self.msg, curses.A_BOLD, width - 2)
             return
@@ -1803,6 +2086,7 @@ def main():
     ap.add_argument("--width", type=float, help="share of the tab to open at, until you resize it")
     ap.add_argument("--restore", help=argparse.SUPPRESS)  # state saved by restart()
     args = ap.parse_args()
+    errlog.install("tree")
     state = None
     if args.restore:
         try:
@@ -1836,6 +2120,9 @@ def main():
         curses.wrapper(ui)
     except KeyboardInterrupt:
         pass
+    finally:
+        sys.stdout.write("\x1b[?2004l\x1b[?1003l")
+        sys.stdout.flush()
 
 
 if __name__ == "__main__":

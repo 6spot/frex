@@ -52,6 +52,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import icons  # noqa: E402  (next to this file)
 import keys  # noqa: E402
 import leaf  # noqa: E402
+import errlog  # noqa: E402
 from gitbin import GIT  # noqa: E402
 
 try:
@@ -1553,19 +1554,25 @@ def serve(path: str, out: queue.Queue, wake: int):
     os.chmod(path, 0o600)
     srv.listen(8)
     while True:
-        conn, _ = srv.accept()
-        with conn:
-            data = b""
-            while not data.endswith(b"\n"):
-                chunk = conn.recv(65536)
-                if not chunk:
-                    break
-                data += chunk
-            try:
-                out.put(json.loads(data))
-                os.write(wake, b"m")
-            except (ValueError, OSError):
-                pass
+        # A failed accept or a dropped connection is skipped, never fatal: after
+        # the Mac sleeps, accept() can fail with ECONNABORTED (issue #6).
+        try:
+            conn, _ = srv.accept()
+        except OSError:
+            time.sleep(0.2)
+            continue
+        try:
+            with conn:
+                data = b""
+                while not data.endswith(b"\n"):
+                    chunk = conn.recv(65536)
+                    if not chunk:
+                        break
+                    data += chunk
+            out.put(json.loads(data))
+            os.write(wake, b"m")
+        except (ValueError, OSError):
+            pass
 
 
 # Puts the split above the terminal back to the viewer's height. The Rex app
@@ -2303,7 +2310,12 @@ class App:
             self.say(self.keys.errors[0])
         try:
             self.fix_height()
+            last = time.monotonic()
             while True:
+                now = time.monotonic()
+                if now - last > 5:  # the Mac slept: paint the whole pane again
+                    self.dirty = True
+                last = now
                 self.receive()
                 if self.resized:
                     self.resized = False
@@ -3064,6 +3076,7 @@ def main():
     ap.add_argument("--socket", help="default: derived from REX_BLOCK, where the tree looks")
     ap.add_argument("--restore", help=argparse.SUPPRESS)  # state saved by restart()
     args = ap.parse_args()
+    errlog.install("viewer")
     if not args.socket:
         block = os.environ.get("REX_BLOCK")
         if not block:

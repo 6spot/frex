@@ -3,10 +3,12 @@
 Run from the checkout:  python3 -m unittest discover -s tests
 """
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -388,6 +390,100 @@ class BinarySize(unittest.TestCase):
     def test_human_size(self):
         self.assertEqual([t.human_size(n) for n in (512, 4300, 10240, 17 << 20)],
                          ["512 B", "4.2 KB", "10 KB", "17 MB"])
+
+
+class DropFromFinder(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="frex-test-")
+        self.a = os.path.join(self.dir, "my logo.png")
+        self.b = os.path.join(self.dir, "notes.txt")
+        for p in (self.a, self.b):
+            open(p, "w").close()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def test_one_path_as_rex_sends_it(self):
+        self.assertEqual(t.parse_drop(self.b), [self.b])
+        self.assertEqual(t.parse_drop(self.a), [self.a])          # a space, unescaped
+
+    def test_several_files_however_they_come(self):
+        escaped = self.a.replace(" ", "\\ ") + " " + self.b
+        self.assertEqual(t.parse_drop(escaped), [self.a, self.b])  # shell escapes
+        self.assertEqual(t.parse_drop(f"'{self.a}' '{self.b}'"), [self.a, self.b])
+        self.assertEqual(t.parse_drop(self.a + "\n" + self.b), [self.a, self.b])
+        self.assertEqual(t.parse_drop("file://" + self.a.replace(" ", "%20")), [self.a])
+
+    def test_text_that_isnt_files(self):
+        self.assertEqual(t.parse_drop("hello world"), [])
+        self.assertEqual(t.parse_drop(self.b + " /no/such/file"), [])
+        self.assertEqual(t.parse_drop("notes.txt"), [])           # relative: not a drop
+        self.assertEqual(t.parse_drop(""), [])
+
+
+class AfterSleep(unittest.TestCase):
+    """Issue #6: after the Mac sleeps, accept() fails with ECONNABORTED."""
+
+    def test_listener_survives_an_aborted_accept(self):
+        import errno
+        import queue
+        import socket
+        import threading
+        real = socket.socket
+        fails = [2]
+
+        class Flaky(real):
+            def accept(self):
+                if fails[0]:
+                    fails[0] -= 1
+                    raise ConnectionAbortedError(errno.ECONNABORTED, "Software caused connection abort")
+                return super().accept()
+
+        d = tempfile.mkdtemp(prefix="frex-test-")
+        self.addCleanup(shutil.rmtree, d, True)
+        path = os.path.join(d, "s")
+        out = queue.Queue()
+        t.socket.socket = Flaky
+        try:
+            threading.Thread(target=t.serve, args=(path, out), daemon=True).start()
+            for _ in range(50):
+                if os.path.exists(path):
+                    break
+                time.sleep(0.02)
+        finally:
+            t.socket.socket = real
+        for msg in ({"op": "reveal", "path": "a"}, {"op": "reveal", "path": "b"}):
+            c = real(socket.AF_UNIX, socket.SOCK_STREAM)
+            c.connect(path)
+            c.sendall((json.dumps(msg) + "\n").encode())
+            c.close()
+            self.assertEqual(out.get(timeout=3), msg)
+
+    def test_thread_crash_goes_to_the_log_not_the_screen(self):
+        import contextlib
+        import io
+        import threading
+        import errlog
+        d = tempfile.mkdtemp(prefix="frex-test-")
+        self.addCleanup(shutil.rmtree, d, True)
+        old_env, old_hook = os.environ.get("XDG_STATE_HOME"), threading.excepthook
+        os.environ["XDG_STATE_HOME"] = d
+        try:
+            errlog.install("tree")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                th = threading.Thread(target=lambda: 1 / 0, name="serve")
+                th.start()
+                th.join()
+            self.assertEqual(err.getvalue(), "")
+            with open(errlog.log_path()) as f:
+                text = f.read()
+            self.assertIn("ZeroDivisionError", text)
+            self.assertIn("tree, serve", text)
+        finally:
+            threading.excepthook = old_hook
+            if old_env is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = old_env
 
 
 class Reveal(unittest.TestCase):
