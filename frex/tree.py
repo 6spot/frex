@@ -457,16 +457,27 @@ FIND_SKIP = {".git", "node_modules", ".venv", "venv", "__pycache__", ".idea", ".
 FIND_LIMIT = 200000   # files indexed outside git
 FIND_SHOWN = 300      # results kept per query
 BOUNDARY = "/_-. "
+# Folders, relative to the project, whose ignored files Go to File lists too
+# (find_ignored in setup). Separated like PATH.
+FIND_IGNORED = [d for d in os.environ.get("FREX_FIND_IGNORED", "").split(os.pathsep) if d]
 
 
-def list_files(root: str) -> list:
+def list_files(root: str, ignored: "list | tuple" = ()) -> list:
     """Every file under `root`, relative to it: git's view (tracked and untracked,
-    not ignored) in a repository, otherwise a walk that skips the usual heavy dirs."""
+    not ignored) in a repository, otherwise a walk that skips the usual heavy dirs.
+    In a repository, the ignored files under the folders in `ignored` are added."""
     try:
         r = subprocess.run([GIT, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
                            cwd=root, capture_output=True, timeout=30)
         if r.returncode == 0:
-            return sorted({p for p in r.stdout.decode("utf-8", "replace").split("\0") if p})
+            out = {p for p in r.stdout.decode("utf-8", "replace").split("\0") if p}
+            if ignored:
+                r = subprocess.run([GIT, "ls-files", "-z", "--others", "--ignored", "--exclude-standard",
+                                    "--", *ignored], cwd=root, capture_output=True, timeout=30)
+                if r.returncode == 0:
+                    out.update(p for p in r.stdout.decode("utf-8", "replace").split("\0")
+                               if p and p.rsplit("/", 1)[-1] not in HIDDEN)
+            return sorted(out)
     except (OSError, subprocess.TimeoutExpired):
         pass
     out = []
@@ -1479,7 +1490,7 @@ class App:
             self.finder["files"], self.finder["low"] = files, [f.lower() for f in files]
             self.update_finder()
         if cached_root != root or time.time() - when > 5:  # (re)index in the background
-            threading.Thread(target=lambda: self.files_q.put((root, list_files(root))), daemon=True).start()
+            threading.Thread(target=lambda: self.files_q.put((root, list_files(root, FIND_IGNORED))), daemon=True).start()
 
     def update_finder(self):
         f = self.finder
