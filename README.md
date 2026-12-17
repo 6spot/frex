@@ -60,6 +60,7 @@ require("frex").setup{
   editor_keys = true,             -- pass Cmd+S, Cmd+Z, Shift+Cmd+Z to the editor
   icons = true,                   -- file type icons in the tree, finder and tabs
   external_editor = false,        -- e and Enter open your $EDITOR (see Editing)
+  find_ignored = {},              -- folders whose ignored files Go to File lists too
 }
 ```
 
@@ -147,7 +148,7 @@ Drag files or folders from Finder onto the tree to copy them into the project. A
 
 ## Go to File
 
-**Cmd+Shift+O** from any pane in the tab, or `/` in the tree, opens a fuzzy finder over every file in the project, like IntelliJ's Go to File. It searches git's view of the project, tracked and untracked files but not ignored ones. Outside git it walks the directory and skips `node_modules`, `target`, `build` and the like. If the tab has no tree yet, one opens, already in the finder.
+**Cmd+Shift+O** from any pane in the tab, or `/` in the tree, opens a fuzzy finder over every file in the project, like IntelliJ's Go to File. It searches git's view of the project, tracked and untracked files but not ignored ones. To search the ignored files in some folders too, such as local notes, list them, relative to the project, in `find_ignored = { "notes" }`. Outside git it walks the directory and skips `node_modules`, `target`, `build` and the like. If the tab has no tree yet, one opens, already in the finder.
 
 Type any letters of the path, in order. `day` finds `Day.java`, `kdomday` finds `kernel/…/domain/Day.java`, and `02/rules` finds `spec/02-verification/rules.md`. Matches in the file name, at word starts and in runs rank first, and shorter paths win ties. Before you type anything, changed files are listed first. Results show the file name in its git colour, then its folder, with the matched letters underlined.
 
