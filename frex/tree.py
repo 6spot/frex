@@ -471,9 +471,11 @@ def list_files(root: str, ignored: "list | tuple" = ()) -> list:
                            cwd=root, capture_output=True, timeout=30)
         if r.returncode == 0:
             out = {p for p in r.stdout.decode("utf-8", "replace").split("\0") if p}
-            if ignored:
+            for folder in ignored:
+                # One folder per call: git rejects the whole call if any one
+                # folder is outside the repository.
                 r = subprocess.run([GIT, "ls-files", "-z", "--others", "--ignored", "--exclude-standard",
-                                    "--", *ignored], cwd=root, capture_output=True, timeout=30)
+                                    "--", folder], cwd=root, capture_output=True, timeout=30)
                 if r.returncode == 0:
                     out.update(p for p in r.stdout.decode("utf-8", "replace").split("\0")
                                if p and p.rsplit("/", 1)[-1] not in HIDDEN)

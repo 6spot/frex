@@ -176,8 +176,10 @@ function M.setup(opts)
     local command = { "env" }
     if opts.icons == false then command[#command + 1] = "FREX_ICONS=0" end
     if opts.external_editor then command[#command + 1] = "FREX_EXTERNAL_EDITOR=1" end
-    if opts.find_ignored and #opts.find_ignored > 0 then
-      command[#command + 1] = "FREX_FIND_IGNORED=" .. table.concat(opts.find_ignored, ":")
+    local find_ignored = opts.find_ignored
+    if type(find_ignored) == "string" then find_ignored = { find_ignored } end
+    if type(find_ignored) == "table" and #find_ignored > 0 then
+      command[#command + 1] = "FREX_FIND_IGNORED=" .. table.concat(find_ignored, ":")
     end
     local home = os.getenv("HOME")
     if not opts.script and home and root == home .. "/.local/share/frex" then

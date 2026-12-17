@@ -540,6 +540,9 @@ class Index(unittest.TestCase):
         self.assertEqual(t.list_files(self.dir), [".gitignore", "a/one.txt"])
         files = t.list_files(self.dir, ["a/b", "missing"])
         self.assertEqual(files, [".gitignore", "a/b/two.txt", "a/one.txt"])
+        # A folder outside the repository doesn't hide the others.
+        files = t.list_files(self.dir, ["/", "a/b"])
+        self.assertEqual(files, [".gitignore", "a/b/two.txt", "a/one.txt"])
 
 
 if __name__ == "__main__":
