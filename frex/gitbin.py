@@ -21,3 +21,6 @@ def _real_git() -> str:
 
 
 GIT = _real_git()
+
+# frex only reads the repo; don't take .git/index.lock and break a commit running beside it.
+os.environ["GIT_OPTIONAL_LOCKS"] = "0"
