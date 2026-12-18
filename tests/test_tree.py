@@ -530,6 +530,20 @@ class Index(unittest.TestCase):
         files = t.list_files(self.dir)
         self.assertEqual(files, [".gitignore", "a/b/two.txt", "a/one.txt"])
 
+    @unittest.skipIf(shutil.which("git") is None, "needs git")
+    def test_git_view_with_ignored_folder(self):
+        shutil.rmtree(os.path.join(self.dir, ".git"))
+        subprocess.run(["git", "init", "-q"], cwd=self.dir, check=True)
+        with open(os.path.join(self.dir, ".gitignore"), "w") as f:
+            f.write("*.log\nnode_modules/\na/b/\n")
+        open(os.path.join(self.dir, "a", "b", ".DS_Store"), "w").close()
+        self.assertEqual(t.list_files(self.dir), [".gitignore", "a/one.txt"])
+        files = t.list_files(self.dir, ["a/b", "missing"])
+        self.assertEqual(files, [".gitignore", "a/b/two.txt", "a/one.txt"])
+        # A folder outside the repository doesn't hide the others.
+        files = t.list_files(self.dir, ["/", "a/b"])
+        self.assertEqual(files, [".gitignore", "a/b/two.txt", "a/one.txt"])
+
 
 if __name__ == "__main__":
     unittest.main()

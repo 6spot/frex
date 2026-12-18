@@ -17,6 +17,8 @@
 --   editor_keys   true              pass Cmd+S, Cmd+Z, Shift+Cmd+Z to the viewer
 --   icons         true              file type icons (Nerd Font glyphs)
 --   external_editor false           e and Enter open your $EDITOR instead of the built-in editor
+--   find_ignored  {}                folders, relative to the project, whose ignored files
+--                                   Go to File lists too, e.g. { "notes" }
 --   python        "python3"         the interpreter that runs the tree
 --   script        <root>/frex/tree.py
 -- Set a key to false to leave it unbound.
@@ -180,6 +182,11 @@ function M.setup(opts)
     local command = { "env" }
     if opts.icons == false then command[#command + 1] = "FREX_ICONS=0" end
     if opts.external_editor then command[#command + 1] = "FREX_EXTERNAL_EDITOR=1" end
+    local find_ignored = opts.find_ignored
+    if type(find_ignored) == "string" then find_ignored = { find_ignored } end
+    if type(find_ignored) == "table" and #find_ignored > 0 then
+      command[#command + 1] = "FREX_FIND_IGNORED=" .. table.concat(find_ignored, ":")
+    end
     local home = os.getenv("HOME")
     if not opts.script and home and root == home .. "/.local/share/frex" then
       -- Rex evaluates this config on the client but runs the command on the
